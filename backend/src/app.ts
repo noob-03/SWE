@@ -2,11 +2,13 @@ import cors from "cors";
 import express, { type ErrorRequestHandler } from "express";
 import { ZodError } from "zod";
 import { HttpError } from "./errors.js";
+import { router as subnets } from "./routes/subnets.js";
 
 export const app = express();
 app.use(cors());
 app.use(express.json());
 
+app.use("/api", subnets);
 app.use("/api", (_req, res) => {
   res.status(404).json({ error: "없는 경로입니다" });
 });
