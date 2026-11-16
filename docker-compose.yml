@@ -1,0 +1,111 @@
+# IP·장비 관리 시스템 - 실습망
+#
+# 구성: MySQL(대장 DB) + 스캐너 컨테이너 + 부서망 3개 + 장비 컨테이너 14개
+# 부서망은 10.10.10.0/24 를 VLSM 으로 나눈 것과 같은 모양이다.
+#   영업부 10.10.10.0/26   (게이트웨이 .1,  스캐너 .2)
+#   개발부 10.10.10.64/27  (게이트웨이 .65, 스캐너 .66)
+#   총무부 10.10.10.96/28  (게이트웨이 .97, 스캐너 .98)
+#
+# 시험용으로 일부러 넣은 "대장과 어긋난" 상황 (backend/prisma/seed.ts 와 짝):
+#   - sales-rogue, dev-rogue : 대장에 없는 장비            -> 미등록
+#   - dev-nas                : 대장의 MAC 과 다른 MAC      -> MAC 불일치
+#   - sales-fw-pc, admin-pc2 : ping 을 막은 장비(방화벽 흉내) -> ARP 로만 확인됨
+#   - admin-pc3              : 대장에는 있지만 컨테이너 없음   -> 응답 없음
+
+x-device: &device
+  image: alpine:3.20
+  command: ["sleep", "infinity"]
+  init: true
+  restart: unless-stopped
+
+services:
+  db:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: ipam
+      MYSQL_DATABASE: ipam
+    ports:
+      - "127.0.0.1:3307:3306"
+    volumes:
+      - dbdata:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-pipam"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  scanner:
+    build: ./scanner
+    environment:
+      PORT: "4100"
+      # 스캐너가 스캔해도 되는 범위. 이 밖의 주소는 스캐너 자체가 거부한다(2중 방어).
+      ALLOWED_CIDRS: "10.10.10.0/26,10.10.10.64/27,10.10.10.96/28"
+    ports:
+      - "127.0.0.1:4100:4100"
+    cap_add: ["NET_RAW"]
+    networks:
+      sales: { ipv4_address: 10.10.10.2, mac_address: "02:42:0a:0a:0a:02" }
+      dev: { ipv4_address: 10.10.10.66, mac_address: "02:42:0a:0a:0a:42" }
+      admin: { ipv4_address: 10.10.10.98, mac_address: "02:42:0a:0a:0a:62" }
+
+  # ---------- 영업부 10.10.10.0/26 ----------
+  sales-pc1:
+    <<: *device
+    networks: { sales: { ipv4_address: 10.10.10.11, mac_address: "02:42:0a:0a:0a:0b" } }
+  sales-pc2:
+    <<: *device
+    networks: { sales: { ipv4_address: 10.10.10.12, mac_address: "02:42:0a:0a:0a:0c" } }
+  sales-pc3:
+    <<: *device
+    networks: { sales: { ipv4_address: 10.10.10.13, mac_address: "02:42:0a:0a:0a:0d" } }
+  sales-fw-pc: # ping 을 막은 PC
+    <<: *device
+    sysctls: { net.ipv4.icmp_echo_ignore_all: "1" }
+    networks: { sales: { ipv4_address: 10.10.10.14, mac_address: "02:42:0a:0a:0a:0e" } }
+  sales-printer:
+    <<: *device
+    networks: { sales: { ipv4_address: 10.10.10.20, mac_address: "02:42:0a:0a:0a:14" } }
+  sales-rogue: # 대장에 없는 장비
+    <<: *device
+    networks: { sales: { ipv4_address: 10.10.10.30, mac_address: "02:42:0a:0a:0a:1e" } }
+
+  # ---------- 개발부 10.10.10.64/27 ----------
+  dev-pc1:
+    <<: *device
+    networks: { dev: { ipv4_address: 10.10.10.71, mac_address: "02:42:0a:0a:0a:47" } }
+  dev-pc2:
+    <<: *device
+    networks: { dev: { ipv4_address: 10.10.10.72, mac_address: "02:42:0a:0a:0a:48" } }
+  dev-server:
+    <<: *device
+    networks: { dev: { ipv4_address: 10.10.10.80, mac_address: "02:42:0a:0a:0a:50" } }
+  dev-nas: # 대장에는 02:42:0a:0a:0a:51 로 적혀 있다 -> MAC 불일치
+    <<: *device
+    networks: { dev: { ipv4_address: 10.10.10.81, mac_address: "02:42:0a:0a:0a:ee" } }
+  dev-rogue: # 대장에 없는 장비
+    <<: *device
+    networks: { dev: { ipv4_address: 10.10.10.90, mac_address: "02:42:0a:0a:0a:5a" } }
+
+  # ---------- 총무부 10.10.10.96/28 ----------
+  admin-pc1:
+    <<: *device
+    networks: { admin: { ipv4_address: 10.10.10.101, mac_address: "02:42:0a:0a:0a:65" } }
+  admin-pc2: # ping 을 막은 PC
+    <<: *device
+    sysctls: { net.ipv4.icmp_echo_ignore_all: "1" }
+    networks: { admin: { ipv4_address: 10.10.10.102, mac_address: "02:42:0a:0a:0a:66" } }
+  admin-printer:
+    <<: *device
+    networks: { admin: { ipv4_address: 10.10.10.105, mac_address: "02:42:0a:0a:0a:69" } }
+  # admin-pc3 (10.10.10.103) 은 대장에만 있고 일부러 띄우지 않는다 -> 응답 없음
+
+networks:
+  sales:
+    ipam: { config: [{ subnet: 10.10.10.0/26, gateway: 10.10.10.1 }] }
+  dev:
+    ipam: { config: [{ subnet: 10.10.10.64/27, gateway: 10.10.10.65 }] }
+  admin:
+    ipam: { config: [{ subnet: 10.10.10.96/28, gateway: 10.10.10.97 }] }
+
+volumes:
+  dbdata:
