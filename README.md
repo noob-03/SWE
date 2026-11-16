@@ -10,17 +10,33 @@
 | ③ 스캔·대장 대조 | ping·ARP 로 실습망을 스캔해 대장과 비교한다(응답 없음, 미등록, MAC 불일치) |
 | ④ 장애·조치 이력 | 장애를 기록하고 조치를 시간순으로 쌓는다 |
 
-제외한 것: IPv6, DHCP 연동, SNMP, 실제 회사망 적용.
+핵심 기능 ①~④ 위에 다음을 더했다.
+
+| 추가 기능 | 내용 |
+| --- | --- |
+| 변경 이력 | 대장을 바꾼 모든 작업을 작업자 이름과 함께 남긴다 (누가 언제 무엇을 무엇으로) |
+| 장비 상세 | 상태(사용 중·보관·폐기), 제조사, 모델, 위치, 자산번호, 도입일. 장비별 스캔 기록·장애·변경 이력 |
+| 엑셀(CSV) 내보내기·가져오기 | 기존 엑셀 대장을 옮겨 온다. 한 줄이라도 틀리면 아무것도 넣지 않고 줄마다 이유를 알려 준다 |
+| 스캔 후속 조치 | 미등록 장비를 대장에 등록, MAC 불일치를 실제 값으로 수정 (담당자가 눌렀을 때만) |
+| 연속 응답 없음 | '응답 없음'이 몇 번째 연속인지, 마지막으로 응답한 때가 언제인지 보여 준다 |
+| 전체 스캔 | 등록된 서브넷을 차례로 모두 스캔한다 |
+| 계산 과정·IP 계산기 | VLSM 이 왜 그 크기가 됐는지와 남은 범위를 보여 주고, CIDR 하나를 2진수까지 풀어 준다 |
+| 주소 지도 | 서브넷의 주소를 칸으로 늘어놓아 빈 곳·할당·스캔 결과를 한눈에 본다 |
+| 장애 통계 | 심각도·분류, 평균 해결 시간, 분류별·장비별 건수 |
+
+제외한 것: IPv6, DHCP 연동, SNMP, 실제 회사망 적용. 더 자세한 것은 [API 명세](docs/api.md)와
+[데이터 구조](docs/database.md)에 있다.
 
 ## 구조
 
 ```
-docker-compose.yml   실습망: MySQL + 스캐너 + 부서망 3개 + 장비 컨테이너 14개
+docker-compose.yml   실습망: MySQL + 스캐너 + 부서망 3개 + 장비 컨테이너 15개
 scanner/             스캐너 컨테이너 (ping·arping 을 돌려 JSON 으로 응답)
 backend/             Node.js · Express · Prisma · MySQL
   prisma/schema.prisma   대장 데이터 구조
-  src/lib/               계산만 하는 순수 함수 (ip, vlsm, reconcile, scanScope)
-  src/services/          DB·스캐너를 쓰는 로직 (IP 할당, 스캔)
+  src/lib/               계산만 하는 순수 함수 (ip, vlsm, reconcile, scanScope, csv)
+  src/services/          DB·스캐너를 쓰는 로직 (IP 할당, 스캔, CSV 가져오기)
+  src/audit.ts           변경 이력 남기기
   src/routes/            HTTP API
   tests/                 unit(계산) · integration(API+DB) · lab(진짜 실습망)
 frontend/            React · TypeScript (Vite)
@@ -66,9 +82,12 @@ npm run dev                 # http://localhost:5173
 
 | 부서망 | 서브넷 | 장비 |
 | --- | --- | --- |
-| 영업부 | 10.10.10.0/26 | PC 4, 프린터 1, 미등록 장비 1 |
+| 영업부 | 10.10.10.0/26 | PC 5, 프린터 1, 미등록 장비 1 |
 | 개발부 | 10.10.10.64/27 | PC 2, 서버 2, 미등록 장비 1 |
 | 총무부 | 10.10.10.96/28 | PC 2, 프린터 1 (+ 대장에만 있는 PC 1) |
+
+`npm run db:seed` 가 넣는 예시 데이터: 장비 26대(실습망 장비 17대, 스캐너, 창고 보관·폐기 자산 8대),
+IP 할당 20개, 장애 이력 10건. 제조사·모델·사용자 이름과 장애 내용은 모두 지어낸 예시다.
 
 예시 대장(`backend/src/labLedger.ts`)은 일부러 실습망과 어긋나게 적어 두었다.
 
@@ -98,6 +117,8 @@ npm run typecheck
 | 미등록 장비 탐지 100% | `tests/lab/lab.test.ts` (미등록 2대를 모두, 그 2대만 찾는지) |
 | 응답 없는 장비의 '없음' 오표시 0건 | `tests/unit/reconcile.test.ts`, `tests/lab/lab.test.ts` |
 
+추가 기능은 `tests/unit/csv.test.ts` 와 `tests/integration/extras.test.ts` 가 확인한다.
+
 ## 먼저 확정한 두 가지 규칙
 
 **스캔 범위.** 허락 없이 남의 망을 스캔하면 공격으로 볼 수 있다. 그래서 두 겹으로 막는다.
@@ -113,6 +134,29 @@ npm run typecheck
 - 스캔은 대장을 읽기만 한다. 지우는 것은 담당자가 화면에서 직접 눌렀을 때뿐이다.
 - ping 이 막혀도 ARP 가 응답하면 살아 있는 것으로 본다.
 - 자동 할당은 마지막 스캔에서 미등록 장비가 쓰고 있던 주소를 피한다.
+
+## 대장을 바꾸는 것은 사람뿐이다
+
+스캔 결과를 보고 대장을 고치는 단추(미등록 장비 등록, MAC 고치기)가 있지만, 스캔이 스스로 누르는 일은 없다.
+
+- 지난 스캔 결과로는 대장을 고칠 수 없다. MAC 을 고치려 할 때 대장의 MAC 이 스캔 때와 달라져 있으면 거부한다.
+- '응답 없음'에는 고치는 단추가 없다. 몇 번 연속인지와 마지막 응답 시각만 보여 주고 판단은 담당자가 한다.
+- 폐기한 장비에는 IP 를 줄 수 없고, IP 가 남아 있는 장비는 폐기 처리할 수 없다.
+- 모든 변경은 변경 이력에 남는다. 로그인 기능이 없어서 작업자 이름은 화면 왼쪽 아래에 스스로 적는 값이다.
+
+## CSV 형식
+
+머리글은 `이름,종류,상태,MAC,사용자,부서,제조사,모델,위치,자산번호,도입일,IP,비고` 이고 '이름'만 필수다.
+IP 가 여러 개면 `;` 로 잇는다. 내보낸 파일을 그대로 다시 가져올 수 있는 모양이다.
+
+```csv
+이름,종류,상태,MAC,부서,도입일,IP
+sales-pc5,PC,사용 중,AA-BB-CC-10-00-05,영업부,2026-03-02,10.10.10.16
+spare-monitor,기타,보관,,,2026-01-12,
+```
+
+가져오기는 먼저 모든 줄을 검사하고(이름·MAC·자산번호·IP 중복, 없는 부서, 서브넷 밖의 IP 등),
+전부 맞을 때만 한 트랜잭션으로 넣는다.
 
 ## IP 중복 할당을 막는 방법
 
@@ -133,7 +177,8 @@ npm run typecheck
 4. `backend/src/services/allocation.ts`, `routes/devices.ts` — 장비 등록과 IP 할당
 5. `backend/src/lib/scanScope.ts`, `lib/reconcile.ts`, `services/scan.ts` — 스캔과 대장 대조
 6. `backend/src/routes/incidents.ts` — 장애·조치 이력
-7. `frontend/src/api.ts` → `pages/` — 화면
+7. `backend/src/audit.ts`, `lib/csv.ts`, `services/deviceCsv.ts`, `routes/scans.ts` 의 후속 조치 — 추가 기능
+8. `frontend/src/api.ts` → `pages/` — 화면
 
 ## 한계
 

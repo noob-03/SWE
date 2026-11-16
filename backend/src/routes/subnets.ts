@@ -78,7 +78,7 @@ router.get("/subnets/:id", async (req, res) => {
     });
   }
   const { allocations: _unused, ...rest } = subnet;
-  res.json({ ...rest, ...details(subnet), lastScanAt: lastScan?.finishedAt ?? null, addresses });
+  res.json({ ...rest, ...details(subnet), allocated: subnet.allocations.length, lastScanAt: lastScan?.finishedAt ?? null, addresses });
 });
 
 router.delete("/subnets/:id", async (req, res) => {

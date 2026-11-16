@@ -28,7 +28,11 @@ code { font-family: ui-monospace, Consolas, monospace; font-size: 0.93em; }
 .side a { color: #c9d1e0; text-decoration: none; padding: 9px 10px; border-radius: 6px; }
 .side a:hover { background: #2a3447; }
 .side a.active { background: var(--accent); color: #fff; }
-.side-note { color: #8a94a8; font-size: 12px; margin: auto 8px 0; line-height: 1.5; }
+.side-bottom { margin-top: auto; padding: 0 8px; }
+.side-note { color: #8a94a8; font-size: 12px; margin: 10px 0 0; line-height: 1.5; }
+.actor { color: #8a94a8; font-size: 12px; }
+.actor input { width: 100%; background: #2a3447; border-color: #3a465c; color: #fff; }
+.actor input::placeholder { color: #7f8aa0; }
 main { flex: 1; min-width: 0; padding: 24px; max-width: 1200px; }
 
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 18px 20px; margin-bottom: 18px; overflow-x: auto; }
@@ -99,5 +103,51 @@ label.field { max-width: 240px; }
   .side { width: auto; flex-direction: row; flex-wrap: wrap; align-items: center; padding: 10px; }
   .side h1 { margin: 0 8px 0 4px; }
   .side-note { display: none; }
+  .side-bottom { margin: 0 0 0 auto; }
+  .actor { flex-direction: row; align-items: center; gap: 6px; }
+  .actor input { width: 130px; }
+  .two-col { grid-template-columns: 1fr; }
   main { padding: 14px; }
 }
+
+/* ---- 추가 기능 ---- */
+td.note.wide { max-width: none; font-size: 14px; color: var(--text); }
+td.num { text-align: right; }
+tr.selected td { background: #f0f4ff; }
+.notice { background: var(--ok-bg); color: var(--ok); padding: 9px 12px; border-radius: 6px; margin: 10px 0 0; }
+.stat { text-decoration: none; }
+.stat b small { font-size: 14px; color: var(--muted); font-weight: 500; }
+.stat b.warn-text { color: var(--bad); }
+.two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+.plain-list { list-style: none; margin: 0; padding: 0; }
+.plain-list li { padding: 8px 0; border-bottom: 1px solid var(--line); line-height: 1.5; }
+.plain-list li:last-child { border-bottom: 0; }
+table.kv { width: auto; margin-top: 10px; }
+table.kv th { font-size: 14px; padding-right: 24px; }
+table.kv td { white-space: normal; }
+.steps { margin: 10px 0; }
+.steps summary, details > summary { cursor: pointer; color: var(--accent); }
+.steps ol { line-height: 1.8; margin: 8px 0; }
+.row-actions { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.filters { margin-bottom: 12px; }
+label.grow { flex: 1; min-width: 200px; }
+a.button { display: inline-block; padding: 7px 14px; border: 1px solid var(--accent); border-radius: 6px; text-decoration: none; white-space: nowrap; }
+a.button.secondary { background: #fff; color: var(--accent); }
+.badge.status-IN_USE { background: var(--ok-bg); color: var(--ok); }
+.badge.status-STORAGE { background: #eef0f3; color: var(--muted); }
+.badge.status-RETIRED { background: #e4e6ea; color: #4a5160; text-decoration: line-through; }
+.badge.sev-HIGH { background: var(--bad-bg); color: var(--bad); }
+.badge.sev-MEDIUM { background: var(--warn-bg); color: var(--warn); }
+.badge.sev-LOW { background: #eef0f3; color: var(--muted); }
+
+/* 주소 지도 */
+.addr-map { display: grid; grid-template-columns: repeat(auto-fill, 38px); gap: 4px; margin: 12px 0 8px; }
+.cell { display: inline-flex; align-items: center; justify-content: center; width: 38px; height: 28px; border-radius: 4px; font-size: 12px; font-family: ui-monospace, Consolas, monospace; border: 1px solid transparent; }
+.cell.FREE { background: #f1f3f6; color: #98a1b3; }
+.cell.ALLOCATED { background: #dbe6fb; color: #1d429c; }
+.cell.OK { background: var(--ok-bg); color: var(--ok); }
+.cell.NO_RESPONSE { background: var(--warn-bg); color: var(--warn); border-color: var(--warn); }
+.cell.UNREGISTERED { background: var(--bad-bg); color: var(--bad); border-color: var(--bad); font-weight: 700; }
+.cell.MAC_MISMATCH { background: var(--info-bg); color: var(--info); border-color: var(--info); }
+.legend { color: var(--muted); font-size: 13px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 14px; }
+.legend .cell { width: 16px; height: 16px; }

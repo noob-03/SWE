@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { type Subnet, type VlsmPlan, api, useLoad } from "../api";
+import { type CidrInfo, type Subnet, type VlsmPlan, api, useLoad } from "../api";
 import { ErrorBox, Section } from "../ui";
 
 interface Row {
@@ -87,7 +87,7 @@ export function SubnetsPage() {
           <>
             <table>
               <thead>
-                <tr><th>부서</th><th>요청</th><th>서브넷</th><th>서브넷 마스크</th><th>사용 가능 범위</th><th>브로드캐스트</th><th>수용</th></tr>
+                <tr><th>부서</th><th>요청</th><th>서브넷</th><th>서브넷 마스크</th><th>사용 가능 범위</th><th>브로드캐스트</th><th>수용</th><th>여유</th></tr>
               </thead>
               <tbody>
                 {plan.subnets.map((s) => (
@@ -99,15 +99,30 @@ export function SubnetsPage() {
                     <td><code>{s.firstHost} ~ {s.lastHost}</code></td>
                     <td><code>{s.broadcast}</code></td>
                     <td>{s.usableHosts}대</td>
+                    <td>{s.spareHosts}대</td>
                   </tr>
                 ))}
               </tbody>
             </table>
-            <p className="help">{plan.base} 중 {plan.usedAddresses}개 주소 사용, {plan.freeAddresses}개 남음</p>
+            <p className="help">
+              {plan.base} 중 {plan.usedAddresses}개 주소 사용, {plan.freeAddresses}개 남음
+              {plan.freeBlocks.length > 0 && <> · 남은 범위: {plan.freeBlocks.map((b) => <code key={b}>{b} </code>)}</>}
+            </p>
+            <details className="steps">
+              <summary>계산 과정 보기</summary>
+              <ol>
+                <li>장비 수가 많은 부서부터 놓는다: {plan.subnets.map((s) => `${s.name}(${s.hostsRequested})`).join(" → ")}</li>
+                {plan.subnets.map((s) => (
+                  <li key={s.cidr}><strong>{s.name}</strong>: {s.reason}. 앞 블록 바로 다음 주소에서 시작 → <code>{s.cidr}</code></li>
+                ))}
+              </ol>
+            </details>
             <div className="actions"><button onClick={apply}>이 설계를 대장에 등록</button></div>
           </>
         )}
       </Section>
+
+      <CidrCalculator />
 
       <Section title="등록된 서브넷">
         <ErrorBox message={subnets.error} />
@@ -134,5 +149,47 @@ export function SubnetsPage() {
         )}
       </Section>
     </>
+  );
+}
+
+// IP 계산기: CIDR 하나를 넣으면 네트워크 주소, 마스크, 호스트 범위를 풀어 준다. 저장하지 않는다.
+function CidrCalculator() {
+  const [text, setText] = useState("10.10.10.77/26");
+  const [info, setInfo] = useState<CidrInfo | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  async function calculate() {
+    setError(null);
+    setInfo(null);
+    try {
+      setInfo(await api<CidrInfo>("GET", `/calc?cidr=${encodeURIComponent(text)}`));
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+
+  return (
+    <Section title="IP 계산기">
+      <p className="help">주소와 프리픽스를 넣으면 그 주소가 속한 서브넷을 풀어서 보여 줍니다. 손으로 푼 답을 확인할 때 쓰세요.</p>
+      <form className="inline-form" onSubmit={(e) => { e.preventDefault(); calculate(); }}>
+        <label>주소/프리픽스<input value={text} onChange={(e) => setText(e.target.value)} /></label>
+        <button type="submit" className="secondary">풀어 보기</button>
+      </form>
+      <ErrorBox message={error} />
+      {info && (
+        <table className="kv">
+          <tbody>
+            <tr><th>서브넷</th><td><code>{info.cidr}</code> ({info.isPrivate ? "사설 주소" : "공인 주소"})</td></tr>
+            <tr><th>서브넷 마스크</th><td><code>{info.mask}</code> · 와일드카드 <code>{info.wildcard}</code></td></tr>
+            <tr><th>마스크 (2진수)</th><td><code>{info.maskBinary}</code></td></tr>
+            <tr><th>네트워크 (2진수)</th><td><code>{info.networkBinary}</code></td></tr>
+            <tr><th>네트워크 주소</th><td><code>{info.cidr.split("/")[0]}</code></td></tr>
+            <tr><th>사용 가능 범위</th><td><code>{info.firstHost} ~ {info.lastHost}</code></td></tr>
+            <tr><th>브로드캐스트</th><td><code>{info.broadcast}</code></td></tr>
+            <tr><th>주소 수</th><td>호스트 비트 {info.hostBits}개 → 2<sup>{info.hostBits}</sup> = {info.totalAddresses}개, 장비에 줄 수 있는 것은 {info.usableHosts}개</td></tr>
+          </tbody>
+        </table>
+      )}
+    </Section>
   );
 }

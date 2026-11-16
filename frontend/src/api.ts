@@ -35,17 +35,66 @@ export interface VlsmPlan {
   base: string;
   usedAddresses: number;
   freeAddresses: number;
-  subnets: (SubnetInfo & { name: string; hostsRequested: number })[];
+  freeBlocks: string[];
+  subnets: (SubnetInfo & { name: string; hostsRequested: number; spareHosts: number; reason: string })[];
 }
+export interface CidrInfo extends SubnetInfo {
+  input: string;
+  totalAddresses: number;
+  wildcard: string;
+  maskBinary: string;
+  networkBinary: string;
+  hostBits: number;
+  isPrivate: boolean;
+}
+export type DeviceStatus = "IN_USE" | "STORAGE" | "RETIRED";
 export interface Device {
   id: number;
   name: string;
   type: DeviceType;
+  status: DeviceStatus;
   mac: string | null;
   owner: string | null;
+  vendor: string | null;
+  model: string | null;
+  location: string | null;
+  assetTag: string | null;
+  purchasedAt: string | null;
   note: string | null;
   department: Department | null;
   allocations: { id: number; ip: string; subnet: { name: string } }[];
+}
+export interface AuditLog {
+  id: number;
+  createdAt: string;
+  actor: string | null;
+  action: string;
+  entity: "device" | "subnet" | "incident" | "scan";
+  entityId: number | null;
+  summary: string;
+}
+export interface DeviceDetail extends Device {
+  macIsLocal: boolean | null;
+  lastSeenAt: string | null;
+  scanResults: (ScanResult & { scanRun: { id: number; finishedAt: string | null } })[];
+  incidents: Incident[];
+  auditLogs: AuditLog[];
+}
+export interface ImportResult {
+  total: number;
+  created: number;
+  ok: boolean;
+  rows: { line: number; name: string; errors: string[] }[];
+}
+export type Severity = "LOW" | "MEDIUM" | "HIGH";
+export interface IncidentStats {
+  total: number;
+  open: number;
+  resolved: number;
+  avgResolveHours: number | null;
+  byCategory: { name: string; count: number }[];
+  bySeverity: { name: Severity; count: number }[];
+  byDevice: { name: string; count: number }[];
 }
 export interface ScanRun {
   id: number;
@@ -71,6 +120,8 @@ export interface ScanResult {
   deviceId: number | null;
   deviceName: string | null;
   note: string;
+  noResponseStreak?: number; // '응답 없음'이 몇 번째 연속인지
+  lastSeenAt?: string | null; // 마지막으로 응답한 스캔 시각
 }
 export interface ScanDetail extends ScanRun {
   results: ScanResult[];
@@ -78,6 +129,8 @@ export interface ScanDetail extends ScanRun {
 export interface Incident {
   id: number;
   title: string;
+  severity: Severity;
+  category: string | null;
   description: string | null;
   ip: string | null;
   status: "OPEN" | "RESOLVED";
@@ -89,14 +142,39 @@ export interface Incident {
 export interface Dashboard {
   deviceCount: number;
   openIncidents: number;
+  devicesByType: { type: DeviceType; count: number }[];
+  devicesByStatus: { status: DeviceStatus; count: number }[];
+  recentIncidents: (Omit<Incident, "device" | "actions"> & { device: { name: string } | null })[];
+  recentChanges: AuditLog[];
   subnets: { id: number; name: string; department: string; cidr: string; usable: number; allocated: number; lastScan: ScanRun | null }[];
+}
+
+// 작업자 이름. 로그인 기능이 없어서 화면 왼쪽 아래에 적은 이름을 브라우저에 기억해 둔다.
+// 저장소를 못 쓰는 브라우저(사생활 보호 모드 등)에서도 화면은 동작해야 하므로 try 로 감싼다.
+export function getActor(): string {
+  try {
+    return localStorage.getItem("actor") ?? "";
+  } catch {
+    return "";
+  }
+}
+export function setActor(name: string) {
+  try {
+    localStorage.setItem("actor", name);
+  } catch {
+    /* 기억하지 못해도 괜찮다 */
+  }
 }
 
 // 요청을 보내고, 실패하면 서버가 준 오류 문장을 그대로 던진다.
 export async function api<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const headers: Record<string, string> = {};
+  if (body !== undefined) headers["content-type"] = "application/json";
+  // 헤더에는 한글을 그대로 넣을 수 없어 encodeURIComponent 로 바꿔 보낸다(변경 이력에 남는 이름).
+  if (getActor()) headers["x-actor"] = encodeURIComponent(getActor());
   const res = await fetch(`/api${path}`, {
     method,
-    headers: body === undefined ? undefined : { "content-type": "application/json" },
+    headers,
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (res.status === 204) return undefined as T;
@@ -135,4 +213,7 @@ export const TYPE_LABEL: Record<DeviceType, string> = {
   NETWORK: "네트워크 장비",
   OTHER: "기타",
 };
+export const STATUS_LABEL: Record<DeviceStatus, string> = { IN_USE: "사용 중", STORAGE: "보관", RETIRED: "폐기" };
+export const SEVERITY_LABEL: Record<Severity, string> = { LOW: "낮음", MEDIUM: "보통", HIGH: "높음" };
+export const formatDate = (iso: string | null) => (iso ? iso.slice(0, 10) : "");
 export const formatTime = (iso: string | null) => (iso ? new Date(iso).toLocaleString("ko-KR") : "-");
