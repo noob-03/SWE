@@ -1,14 +1,14 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { type AuditLog, formatTime, useLoad } from "../api";
-import { ErrorBox, Section } from "../ui";
+import { ErrorBox, Loading, Section } from "../ui";
 
 const ENTITY_LABEL: Record<AuditLog["entity"], string> = { device: "장비·IP", subnet: "서브넷", incident: "장애", scan: "스캔" };
 
 // 누가 언제 대장의 무엇을 바꿨는지 보여 준다.
 export function AuditPage() {
   const [entity, setEntity] = useState("");
-  const { data, error } = useLoad<AuditLog[]>(`/audit${entity ? `?entity=${entity}` : ""}`);
+  const { data, error, loading } = useLoad<AuditLog[]>(`/audit${entity ? `?entity=${entity}` : ""}`);
   return (
     <Section
       title="변경 이력"
@@ -20,6 +20,7 @@ export function AuditPage() {
       }
     >
       <p className="help">대장을 바꾼 작업이 자동으로 기록됩니다. 최근 200건까지 보여 줍니다.</p>
+      <Loading when={loading} />
       <ErrorBox message={error} />
       {data?.length === 0 && <p className="empty">기록이 없습니다.</p>}
       {data && data.length > 0 && <AuditTable logs={data} />}

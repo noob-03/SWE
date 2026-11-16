@@ -23,5 +23,7 @@ export const callScanner: ScanFn = async (cidr) => {
   }
   const body = (await res.json()) as ScannerReply & { error?: string };
   if (!res.ok) throw new Error(`스캐너 오류: ${body.error ?? res.status}`);
+  // 스캐너의 응답도 믿지 않고 모양을 확인한다(잘못된 응답이 DB 까지 가지 않도록).
+  if (!Array.isArray(body.hosts) || typeof body.hostsScanned !== "number") throw new Error("스캐너 응답의 형식이 올바르지 않습니다");
   return body;
 };

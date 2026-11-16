@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { type ScanDetail, type ScanResult, type ScanRun, type Subnet, api, formatTime, useLoad } from "../api";
-import { ErrorBox, Section, VerdictBadge } from "../ui";
+import { type ScanChange, type ScanDetail, type ScanResult, type ScanRun, type Subnet, VERDICT_LABEL, type Verdict, api, formatTime, useLoad } from "../api";
+import { ErrorBox, Loading, Section, VerdictBadge } from "../ui";
 
 export function ScanPage() {
   const subnets = useLoad<Subnet[]>("/subnets");
@@ -12,6 +12,7 @@ export function ScanPage() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [onlyDiff, setOnlyDiff] = useState(true);
+  const [progress, setProgress] = useState<{ done: number; total: number; name: string } | null>(null);
 
   async function start(subnetId: number) {
     setError(null);
@@ -26,21 +27,32 @@ export function ScanPage() {
       setRunning(null);
     }
   }
+  // 전체 스캔: 서브넷을 하나씩 차례로 스캔하면서 "몇 번째인지"를 보여 준다.
   async function startAll() {
+    const targets = subnets.data ?? [];
     setError(null);
     setNotice(null);
     setRunning("all");
+    const diffs = (r: ScanRun) => r.noResponseCount + r.unregisteredCount + r.macMismatchCount;
+    const runs: ScanDetail[] = [];
     try {
-      const runs = await api<ScanDetail[]>("POST", "/scans/all");
+      for (const [i, s] of targets.entries()) {
+        setProgress({ done: i, total: targets.length, name: s.name });
+        runs.push(await api<ScanDetail>("POST", "/scans", { subnetId: s.id }));
+        history.reload();
+      }
+      const failed = runs.filter((r) => r.status === "FAILED").length;
       // 차이가 가장 많은 서브넷의 결과를 먼저 보여 준다.
-      const diffs = (r: ScanRun) => r.noResponseCount + r.unregisteredCount + r.macMismatchCount;
       setScan([...runs].sort((a, b) => diffs(b) - diffs(a))[0]);
-      setNotice(`서브넷 ${runs.length}개를 스캔했습니다. 대장과 다른 곳은 모두 ${runs.reduce((n, r) => n + diffs(r), 0)}건입니다. 아래 '스캔 기록'에서 서브넷별 결과를 볼 수 있습니다.`);
-      history.reload();
+      setNotice(
+        `서브넷 ${runs.length}개를 스캔했습니다${failed ? ` (실패 ${failed}개)` : ""}. 대장과 다른 곳은 모두 ${runs.reduce((n, r) => n + diffs(r), 0)}건입니다. ` +
+          "아래 '스캔 기록'에서 서브넷별 결과를 볼 수 있습니다.",
+      );
     } catch (e) {
-      setError((e as Error).message);
+      setError(`${(e as Error).message} (${runs.length}/${targets.length}개까지 스캔함)`);
     } finally {
       setRunning(null);
+      setProgress(null);
     }
   }
   async function open(id: number) {
@@ -98,6 +110,14 @@ export function ScanPage() {
             </button>
           ))}
         </div>
+        <Loading when={subnets.loading} />
+        {progress && (
+          <div className="progress" role="status">
+            <div className="bar"><div style={{ width: `${(progress.done / progress.total) * 100}%` }} /></div>
+            {progress.total}개 중 {progress.done + 1}번째: {progress.name} 스캔 중…
+          </div>
+        )}
+        {running !== null && running !== "all" && <p className="help" role="status">스캔 중입니다. 주소마다 최대 1초씩 기다리므로 몇 초 걸립니다…</p>}
         <ErrorBox message={error ?? subnets.error} />
         {notice && <p className="notice" role="status">{notice}</p>}
       </Section>
@@ -106,9 +126,12 @@ export function ScanPage() {
         <Section
           title={`대조 결과: ${scan.subnet.name} ${scan.subnet.network}/${scan.subnet.prefix}`}
           aside={
-            <label className="check">
-              <input type="checkbox" checked={onlyDiff} onChange={(e) => setOnlyDiff(e.target.checked)} /> 대장과 다른 것만
-            </label>
+            <div className="aside-row">
+              <label className="check">
+                <input type="checkbox" checked={onlyDiff} onChange={(e) => setOnlyDiff(e.target.checked)} /> 대장과 다른 것만
+              </label>
+              {scan.status === "DONE" && <a className="button secondary" href={`/api/scans/${scan.id}/export.csv`}>결과 내려받기 (CSV)</a>}
+            </div>
           }
         >
           {scan.status === "FAILED" ? (
@@ -162,6 +185,7 @@ export function ScanPage() {
                   </tbody>
                 </table>
               )}
+              {scan.changes && <Changes changes={scan.changes} />}
               {scan.noResponseCount > 0 && (
                 <p className="help">
                   '응답 없음'은 장비가 없다는 뜻이 아닙니다. 꺼져 있거나 응답을 막았을 수 있으니, 담당자에게 확인한 뒤에만 대장에서 지우세요.
@@ -200,5 +224,39 @@ export function ScanPage() {
         )}
       </Section>
     </>
+  );
+}
+
+const describe = (v: string | null) => (v && v in VERDICT_LABEL ? VERDICT_LABEL[v as Verdict] : (v ?? "-"));
+const KIND_LABEL: Record<ScanChange["kind"], string> = {
+  APPEARED: "새로 나타남",
+  DISAPPEARED: "사라짐",
+  VERDICT_CHANGED: "판정이 바뀜",
+  MAC_CHANGED: "실제 MAC 이 바뀜",
+};
+
+// 바로 앞 스캔과 비교해 달라진 주소. "어제는 없던 장비"나 "갑자기 MAC 이 바뀐 주소"를 찾는 데 쓴다.
+function Changes({ changes }: { changes: NonNullable<ScanDetail["changes"]> }) {
+  return (
+    <details className="steps" open={changes.items.length > 0}>
+      <summary>
+        앞 스캔({formatTime(changes.previousFinishedAt)})과 달라진 점: {changes.items.length === 0 ? "없음" : `${changes.items.length}건`}
+      </summary>
+      {changes.items.length > 0 && (
+        <table>
+          <thead><tr><th>IP</th><th>무엇이</th><th>앞 스캔</th><th>이번 스캔</th></tr></thead>
+          <tbody>
+            {changes.items.map((c) => (
+              <tr key={c.ip + c.kind}>
+                <td><code>{c.ip}</code></td>
+                <td>{KIND_LABEL[c.kind]}</td>
+                <td>{c.kind === "MAC_CHANGED" ? <code>{c.before}</code> : describe(c.before)}</td>
+                <td>{c.kind === "MAC_CHANGED" ? <code>{c.after}</code> : c.kind === "DISAPPEARED" ? "응답 없음(대장에 없는 주소)" : describe(c.after)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </details>
   );
 }

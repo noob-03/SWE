@@ -15,6 +15,8 @@ const { execFile } = require("node:child_process");
 const PORT = Number(process.env.PORT || 4100);
 const CONCURRENCY = 32; // 동시에 검사할 주소 수
 const MIN_PREFIX = 22; // 이보다 큰 범위(/21 등)는 스캔하지 않는다
+const MAX_BODY = 1024; // 요청 본문은 {"cidr":"..."} 뿐이라 1KB 면 충분하다
+let scanning = false; // 한 번에 스캔 하나만 돌린다
 
 // ---------- IP 계산 ----------
 function ipToInt(ip) {
@@ -133,8 +135,18 @@ function send(res, status, body) {
 function readJson(req) {
   return new Promise((resolve, reject) => {
     let data = "";
-    req.on("data", (c) => (data += c));
+    let tooBig = false;
+    req.on("data", (c) => {
+      if (tooBig) return; // 나머지는 읽기만 하고 버린다
+      data += c;
+      if (data.length > MAX_BODY) {
+        tooBig = true;
+        data = "";
+        reject(httpError(413, "요청이 너무 큽니다"));
+      }
+    });
     req.on("end", () => {
+      if (tooBig) return;
       try {
         resolve(JSON.parse(data || "{}"));
       } catch {
@@ -154,8 +166,22 @@ http
         return send(res, 200, { ok: true, allowed: (process.env.ALLOWED_CIDRS || "").split(","), interfaces });
       }
       if (req.method === "POST" && req.url === "/scan") {
+        // 브라우저에서 열린 다른 웹사이트가 이 포트로 몰래 요청을 보내는 것을 막는다.
+        //  - 브라우저는 다른 사이트로 보내는 POST 에 Origin 헤더를 붙인다 -> 있으면 거부
+        //  - JSON 형식(content-type)을 요구하면 브라우저가 먼저 허락을 구하는데(preflight) 우리는 허락하지 않는다
+        if (req.headers.origin) throw httpError(403, "브라우저에서 직접 부를 수 없습니다");
+        if (!String(req.headers["content-type"] || "").startsWith("application/json")) {
+          throw httpError(415, "content-type 은 application/json 이어야 합니다");
+        }
         const body = await readJson(req);
-        return send(res, 200, await scan(body.cidr));
+        // 스캔이 겹쳐 쌓이면 망에 패킷이 몰린다. 하나가 끝나기 전에는 다음 것을 받지 않는다.
+        if (scanning) throw httpError(429, "다른 스캔이 진행 중입니다. 잠시 뒤 다시 시도하세요");
+        scanning = true;
+        try {
+          return send(res, 200, await scan(body.cidr));
+        } finally {
+          scanning = false;
+        }
       }
       send(res, 404, { error: "없는 경로" });
     } catch (e) {

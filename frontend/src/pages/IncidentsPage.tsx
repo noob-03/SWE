@@ -3,7 +3,7 @@ import { useSearchParams } from "react-router-dom";
 import { type Device, type Incident, type IncidentStats, type Severity, SEVERITY_LABEL, api, formatTime, useLoad } from "../api";
 
 const CATEGORIES = ["네트워크", "하드웨어", "소프트웨어", "확인 필요"];
-import { ErrorBox, Section } from "../ui";
+import { ErrorBox, Loading, Section } from "../ui";
 
 export function IncidentsPage() {
   // 스캔 화면의 "장애로 기록" 링크가 ?ip=…&deviceId=…&title=… 를 붙여 보낸다.
@@ -12,6 +12,7 @@ export function IncidentsPage() {
   const devices = useLoad<Device[]>("/devices");
   const stats = useLoad<IncidentStats>("/incidents/stats");
   const [filter, setFilter] = useState<"" | "OPEN" | "RESOLVED">("");
+  const [query, setQuery] = useState("");
   const reloadAll = () => {
     incidents.reload();
     stats.reload();
@@ -99,17 +100,27 @@ export function IncidentsPage() {
       <Section
         title="장애·조치 이력"
         aside={
-          <select aria-label="상태로 거르기" value={filter} onChange={(e) => setFilter(e.target.value as typeof filter)}>
-            <option value="">전체</option>
-            <option value="OPEN">미해결만</option>
-            <option value="RESOLVED">해결만</option>
-          </select>
+          <div className="aside-row">
+            <input type="search" aria-label="장애 검색" placeholder="제목, 장비, IP, 조치 내용" value={query} onChange={(e) => setQuery(e.target.value)} />
+            <select aria-label="상태로 거르기" value={filter} onChange={(e) => setFilter(e.target.value as typeof filter)}>
+              <option value="">전체</option>
+              <option value="OPEN">미해결만</option>
+              <option value="RESOLVED">해결만</option>
+            </select>
+          </div>
         }
       >
+        <Loading when={incidents.loading} />
         <ErrorBox message={incidents.error} />
         {incidents.data?.length === 0 && <p className="empty">기록된 장애가 없습니다.</p>}
         {incidents.data
           ?.filter((i) => !filter || i.status === filter)
+          .filter((i) => {
+            const q = query.trim().toLowerCase();
+            if (!q) return true;
+            const haystack = [i.title, i.description, i.ip, i.category, i.device?.name, ...i.actions.flatMap((a) => [a.note, a.actor])];
+            return haystack.some((v) => v?.toLowerCase().includes(q));
+          })
           .map((i) => <IncidentCard key={i.id} incident={i} onChange={reloadAll} />)}
       </Section>
     </>
@@ -137,8 +148,23 @@ function IncidentCard({ incident: i, onChange }: { incident: Incident; onChange:
     <article className="incident">
       <header>
         <span className={`badge ${i.status}`}>{i.status === "OPEN" ? "미해결" : "해결"}</span>
-        <span className={`badge sev-${i.severity}`}>심각도 {SEVERITY_LABEL[i.severity]}</span>
-        {i.category && <span className="badge muted">{i.category}</span>}
+        <select
+          className={`badge-select sev-${i.severity}`}
+          aria-label="심각도"
+          value={i.severity}
+          onChange={(e) => send(() => api("PATCH", `/incidents/${i.id}`, { severity: e.target.value }))}
+        >
+          {Object.entries(SEVERITY_LABEL).map(([k, v]) => <option key={k} value={k}>심각도 {v}</option>)}
+        </select>
+        <select
+          className="badge-select"
+          aria-label="분류"
+          value={i.category ?? ""}
+          onChange={(e) => send(() => api("PATCH", `/incidents/${i.id}`, { category: e.target.value || null }))}
+        >
+          <option value="">미분류</option>
+          {[...new Set([...CATEGORIES, ...(i.category ? [i.category] : [])])].map((c) => <option key={c}>{c}</option>)}
+        </select>
         <strong>{i.title}</strong>
         <span className="muted-text">
           {i.device?.name} {i.ip} · 발생 {formatTime(i.occurredAt)}

@@ -43,8 +43,8 @@ export function parseCsv(text: string): string[][] {
     row.push(cell);
     rows.push(row);
   }
-  // 완전히 빈 줄은 버린다.
-  return rows.filter((r) => r.some((c) => c.trim() !== ""));
+  // 완전히 빈 줄은 버린다. 내보낼 때 수식 방지용으로 붙인 ' 는 다시 뗀다(toCsv 참고).
+  return rows.filter((r) => r.some((c) => c.trim() !== "")).map((r) => r.map((c) => (/^'[=+\-@]/.test(c) ? c.slice(1) : c)));
 }
 
 export function toCsv(rows: (string | number | null | undefined)[][]): string {

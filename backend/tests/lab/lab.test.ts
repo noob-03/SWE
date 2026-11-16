@@ -53,6 +53,22 @@ describe("실습망 스캔과 대장 대조", () => {
     expect(await prisma.ipAllocation.findUnique({ where: { ip: "10.10.10.103" } })).not.toBeNull();
   });
 
+  it("스캐너를 직접 불러도 실습망 밖은 거부하고, 브라우저에서 온 요청과 겹치는 스캔도 거부한다", async () => {
+    const url = `${process.env.SCANNER_URL}/scan`;
+    const post = (body: string, headers: Record<string, string>) => fetch(url, { method: "POST", body, headers });
+    const json = { "content-type": "application/json" };
+
+    expect((await post('{"cidr":"8.8.8.0/24"}', json)).status).toBe(403);
+    expect((await post('{"cidr":"10.10.10.0/24"}', json)).status).toBe(403); // 실습망 세 개를 합친 더 큰 범위
+    expect((await post('{"cidr":"10.10.10.0/26"}', { ...json, origin: "https://evil.example" })).status).toBe(403);
+    expect((await post('{"cidr":"10.10.10.0/26"}', { "content-type": "text/plain" })).status).toBe(415);
+    expect((await post("x".repeat(5000), json)).status).toBe(413);
+
+    // 두 스캔을 동시에 보내면 하나만 받아들인다.
+    const both = await Promise.all([post('{"cidr":"10.10.10.0/26"}', json), post('{"cidr":"10.10.10.64/27"}', json)]);
+    expect(both.map((r) => r.status).sort()).toEqual([200, 429]);
+  });
+
   it("실습망 밖의 범위는 스캔을 거부한다", async () => {
     for (const cidr of ["8.8.8.0/24", "192.168.0.0/24", "10.10.10.0/24", "172.17.0.0/16"]) {
       expect((await api.post("/api/scans").send({ cidr })).status, cidr).toBe(403);

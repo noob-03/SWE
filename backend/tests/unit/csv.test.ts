@@ -16,6 +16,10 @@ describe("toCsv", () => {
     const rows = [["이름", "비고"], ["pc,1", '따옴표 " 와\n줄바꿈'], ["x", ""]];
     expect(parseCsv(toCsv(rows))).toEqual(rows);
   });
+  it("수식처럼 보이는 칸도 내보냈다가 가져오면 원래 값으로 돌아온다", () => {
+    const rows = [["비고"], ["-임시 장비"], ["=A1"]];
+    expect(parseCsv(toCsv(rows))).toEqual(rows);
+  });
   it("null 은 빈 칸", () => expect(toCsv([["a", null, 3]])).toBe("﻿a,,3\r\n"));
   it("수식으로 읽힐 칸은 글자로 바꾼다", () => expect(toCsv([["=1+1", "-x", "@a"]])).toBe("﻿'=1+1,'-x,'@a\r\n"));
 });

@@ -1,4 +1,3 @@
-import cors from "cors";
 import express, { type ErrorRequestHandler } from "express";
 import { ZodError } from "zod";
 import { HttpError } from "./errors.js";
@@ -8,9 +7,12 @@ import { router as devices } from "./routes/devices.js";
 import { router as incidents } from "./routes/incidents.js";
 import { router as scans } from "./routes/scans.js";
 import { router as subnets } from "./routes/subnets.js";
+import { guardBrowserRequests } from "./security.js";
 
 export const app = express();
-app.use(cors());
+// 화면은 Vite 프록시를 거쳐 같은 출처로 /api 를 부르므로 CORS 허용 헤더는 필요 없다.
+// 오히려 다른 사이트에서 온 요청을 적극적으로 거부한다(security.ts).
+app.use(guardBrowserRequests);
 app.use(express.json({ limit: "1mb" })); // CSV 가져오기를 위해 조금 넉넉하게
 
 app.use("/api", dashboard, subnets, devices, scans, incidents, auditLog);

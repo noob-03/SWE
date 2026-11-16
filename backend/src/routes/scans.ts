@@ -4,7 +4,9 @@ import { z } from "zod";
 import { audit } from "../audit.js";
 import { prisma } from "../db.js";
 import { badRequest, conflict, idParam, notFound } from "../errors.js";
-import { allocateIp } from "../services/allocation.js";
+import { allocateIpTx } from "../services/allocation.js";
+import { toCsv } from "../lib/csv.js";
+import { ipToInt } from "../lib/ip.js";
 import { getScan, resolveScanTarget, runScan } from "../services/scan.js";
 
 export const router = Router();
@@ -47,11 +49,27 @@ router.get("/scans/:id", async (req, res) => {
   res.json(await getScan(idParam(req.params.id)));
 });
 
+// 스캔 한 번의 대조 결과를 CSV 로 내려받는다(보고·보관용).
+router.get("/scans/:id/export.csv", async (req, res) => {
+  const scan = await getScan(idParam(req.params.id));
+  const LABEL = { OK: "정상", NO_RESPONSE: "응답 없음", UNREGISTERED: "미등록", MAC_MISMATCH: "MAC 불일치" };
+  const rows = scan.results.map((r) => [r.ip, LABEL[r.verdict], r.deviceName, r.pingOk ? "응답" : "없음", r.arpOk ? "응답" : "없음", r.observedMac, r.ledgerMac, r.note]);
+  res.setHeader("content-type", "text/csv; charset=utf-8");
+  res.setHeader("content-disposition", `attachment; filename="scan-${scan.id}.csv"`);
+  res.send(toCsv([["IP", "판정", "장비(대장)", "ping", "ARP", "실제 MAC", "대장의 MAC", "설명"], ...rows]));
+});
+
 // 한 IP 의 스캔 이력 (최근 30번)
 router.get("/ips/:ip/history", async (req, res) => {
+  const ip = req.params.ip;
+  try {
+    ipToInt(ip);
+  } catch {
+    throw badRequest(`잘못된 IP 주소: ${ip}`);
+  }
   res.json(
     await prisma.scanResult.findMany({
-      where: { ip: req.params.ip },
+      where: { ip },
       orderBy: { id: "desc" },
       take: 30,
       include: { scanRun: { select: { id: true, finishedAt: true } } },
@@ -77,30 +95,27 @@ router.post("/scan-results/:id/register", async (req, res) => {
   if (result.verdict !== "UNREGISTERED") throw badRequest("미등록 판정인 결과만 등록할 수 있습니다");
 
   const subnet = await prisma.subnet.findUniqueOrThrow({ where: { id: result.scanRun.subnetId } });
+  // 장비 만들기와 IP 할당을 한 트랜잭션으로 묶는다. IP 를 못 주면 장비도 만들어지지 않는다.
   let deviceId: number;
   try {
-    const device = await prisma.device.create({
-      data: {
-        name: body.name,
-        type: body.type,
-        owner: body.owner || null,
-        mac: result.observedMac,
-        departmentId: subnet.departmentId,
-        note: "스캔에서 발견해 등록",
-      },
+    deviceId = await prisma.$transaction(async (tx) => {
+      const device = await tx.device.create({
+        data: {
+          name: body.name,
+          type: body.type,
+          owner: body.owner || null,
+          mac: result.observedMac,
+          departmentId: subnet.departmentId,
+          note: "스캔에서 발견해 등록",
+        },
+      });
+      await allocateIpTx(tx, device.id, subnet.id, result.ip);
+      return device.id;
     });
-    deviceId = device.id;
   } catch (e) {
     if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") {
-      throw conflict("같은 이름 또는 같은 MAC 의 장비가 이미 대장에 있습니다");
+      throw conflict("같은 이름·MAC 의 장비가 이미 있거나, 그 IP 가 이미 다른 장비에 할당되어 있습니다");
     }
-    throw e;
-  }
-  try {
-    await allocateIp(deviceId, subnet.id, result.ip);
-  } catch (e) {
-    // IP 를 못 주면(그 사이 다른 장비에 할당됨) 방금 만든 장비도 되돌린다.
-    await prisma.device.delete({ where: { id: deviceId } });
     throw e;
   }
   await audit(req, "미등록 장비 등록", "device", deviceId, `${body.name} 등록, ${result.ip} 할당 (스캔 #${result.scanRunId} 에서 발견, MAC ${result.observedMac ?? "모름"})`);

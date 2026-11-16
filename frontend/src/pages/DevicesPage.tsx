@@ -4,7 +4,7 @@ import {
   type Department, type Device, type DeviceStatus, type DeviceType, type ImportResult, type Subnet,
   STATUS_LABEL, TYPE_LABEL, api, useLoad,
 } from "../api";
-import { ErrorBox, Section } from "../ui";
+import { ErrorBox, Loading, Section } from "../ui";
 
 export const EMPTY_DEVICE = {
   name: "", type: "PC" as DeviceType, status: "IN_USE" as DeviceStatus, mac: "", owner: "", departmentId: "",
@@ -134,6 +134,7 @@ export function DevicesPage() {
             </select>
           </label>
         </div>
+        <Loading when={devices.loading} />
         <ErrorBox message={error ?? devices.error} />
         {devices.data?.length === 0 && <p className="empty">등록된 장비가 없습니다.</p>}
         {devices.data && devices.data.length > 0 && shown.length === 0 && <p className="empty">조건에 맞는 장비가 없습니다.</p>}

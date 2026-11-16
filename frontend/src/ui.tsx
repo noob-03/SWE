@@ -22,3 +22,8 @@ export function Section({ title, children, aside }: { title: string; children: R
     </section>
   );
 }
+
+// 목록을 처음 불러오는 동안 보여 주는 한 줄
+export function Loading({ when }: { when: boolean }) {
+  return when ? <p className="empty" role="status">불러오는 중…</p> : null;
+}

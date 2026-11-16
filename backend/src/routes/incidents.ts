@@ -84,16 +84,34 @@ router.post("/incidents/:id/actions", async (req, res) => {
   res.status(201).json(await prisma.incident.findUnique({ where: { id }, include }));
 });
 
-// 해결한 장애를 다시 여는 경우 등
+// 장애 수정: 상태(다시 열기·해결)와 제목·심각도·분류·증상을 고친다. 보낸 칸만 바뀐다.
+// 장애 기록을 지우는 API 는 일부러 만들지 않았다(이력은 남기는 것이 목적이다).
 router.patch("/incidents/:id", async (req, res) => {
   const id = idParam(req.params.id);
-  const body = z.object({ status: z.nativeEnum(IncidentStatus) }).parse(req.body);
-  if (!(await prisma.incident.findUnique({ where: { id } }))) throw notFound("없는 장애 기록입니다");
+  const body = z
+    .object({
+      status: z.nativeEnum(IncidentStatus).optional(),
+      title: z.string().trim().min(1).max(100).optional(),
+      severity: z.nativeEnum(Severity).optional(),
+      category: z.string().trim().max(30).nullish(),
+      description: z.string().trim().nullish(),
+    })
+    .parse(req.body);
+  const before = await prisma.incident.findUnique({ where: { id } });
+  if (!before) throw notFound("없는 장애 기록입니다");
+
+  const { status, category, description, ...rest } = body;
   const incident = await prisma.incident.update({
     where: { id },
-    data: { status: body.status, resolvedAt: body.status === "RESOLVED" ? new Date() : null },
+    data: {
+      ...rest,
+      ...(category !== undefined && { category: category || null }),
+      ...(description !== undefined && { description: description || null }),
+      ...(status && status !== before.status && { status, resolvedAt: status === "RESOLVED" ? new Date() : null }),
+    },
     include,
   });
-  await audit(req, body.status === "OPEN" ? "장애 다시 열기" : "장애 해결", "incident", id, incident.title);
+  const action = status && status !== before.status ? (status === "OPEN" ? "장애 다시 열기" : "장애 해결") : "장애 수정";
+  await audit(req, action, "incident", id, incident.title);
   res.json(incident);
 });

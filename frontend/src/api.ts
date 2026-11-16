@@ -1,5 +1,5 @@
 // 백엔드 API 호출과 응답 타입을 한곳에 모았다.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 export type Verdict = "OK" | "NO_RESPONSE" | "UNREGISTERED" | "MAC_MISMATCH";
 export type DeviceType = "PC" | "SERVER" | "PRINTER" | "NETWORK" | "OTHER";
@@ -123,8 +123,16 @@ export interface ScanResult {
   noResponseStreak?: number; // '응답 없음'이 몇 번째 연속인지
   lastSeenAt?: string | null; // 마지막으로 응답한 스캔 시각
 }
+export interface ScanChange {
+  ip: string;
+  kind: "APPEARED" | "DISAPPEARED" | "VERDICT_CHANGED" | "MAC_CHANGED";
+  before: string | null;
+  after: string | null;
+}
 export interface ScanDetail extends ScanRun {
   results: ScanResult[];
+  // 바로 앞 스캔과 달라진 점. 앞 스캔이 없으면 null
+  changes: { previousScanId: number; previousFinishedAt: string | null; items: ScanChange[] } | null;
 }
 export interface Incident {
   id: number;
@@ -184,20 +192,28 @@ export async function api<T>(method: string, path: string, body?: unknown): Prom
 }
 
 // 화면이 열릴 때 GET 으로 데이터를 불러오는 훅. reload() 로 다시 불러온다.
+// loading 은 "아직 한 번도 못 받았다"는 뜻이다(다시 불러올 때는 이전 화면을 그대로 둔다).
 export function useLoad<T>(path: string | null) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(path !== null);
+  // 요청마다 번호를 매겨, 늦게 도착한 옛 응답이 새 응답을 덮어쓰지 않게 한다.
+  // (예: 거르기 조건을 빠르게 두 번 바꿨을 때 첫 번째 응답이 나중에 오는 경우)
+  const latest = useRef(0);
   const reload = useCallback(() => {
     if (path === null) return;
+    const ticket = ++latest.current;
     api<T>("GET", path)
       .then((d) => {
+        if (ticket !== latest.current) return;
         setData(d);
         setError(null);
       })
-      .catch((e: Error) => setError(e.message));
+      .catch((e: Error) => ticket === latest.current && setError(e.message))
+      .finally(() => ticket === latest.current && setLoading(false));
   }, [path]);
   useEffect(reload, [reload]);
-  return { data, error, reload };
+  return { data, error, loading, reload };
 }
 
 export const VERDICT_LABEL: Record<Verdict, string> = {
