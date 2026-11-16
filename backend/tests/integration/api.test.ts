@@ -73,3 +73,78 @@ describe("① 서브넷 설계", () => {
     expect(res.status).toBe(400);
   });
 });
+
+describe("② 장비 등록과 IP 할당", () => {
+  it("자동 할당은 비어 있는 가장 낮은 주소를 준다", async () => {
+    const subnet = await makeSubnet();
+    const d1 = await makeDevice("pc1");
+    const d2 = await makeDevice("pc2");
+    const a1 = await api.post(`/api/devices/${d1.id}/allocations`).send({ subnetId: subnet.id });
+    const a2 = await api.post(`/api/devices/${d2.id}/allocations`).send({ subnetId: subnet.id });
+    expect([a1.body.ip, a2.body.ip]).toEqual(["10.10.10.1", "10.10.10.2"]);
+  });
+
+  it("이미 할당된 IP 를 다시 달라고 하면 409", async () => {
+    const subnet = await makeSubnet();
+    const d1 = await makeDevice("pc1");
+    const d2 = await makeDevice("pc2");
+    await api.post(`/api/devices/${d1.id}/allocations`).send({ subnetId: subnet.id, ip: "10.10.10.5" });
+    const dup = await api.post(`/api/devices/${d2.id}/allocations`).send({ subnetId: subnet.id, ip: "10.10.10.5" });
+    expect(dup.status).toBe(409);
+    expect(await prisma.ipAllocation.count()).toBe(1);
+  });
+
+  it.each(["10.10.10.0", "10.10.10.15", "10.10.10.16", "192.168.0.1", "abc"])("줄 수 없는 주소 %s 는 400", async (ip) => {
+    const subnet = await makeSubnet(); // 10.10.10.0/28: 호스트는 .1 ~ .14
+    const d = await makeDevice("pc1");
+    const res = await api.post(`/api/devices/${d.id}/allocations`).send({ subnetId: subnet.id, ip });
+    expect(res.status).toBe(400);
+  });
+
+  it("동시에 30개를 요청해도 IP 중복 할당은 0건이다", async () => {
+    const subnet = await makeSubnet("10.10.10.0/27"); // 호스트 30개
+    const devices = await Promise.all(Array.from({ length: 30 }, (_, i) => makeDevice(`pc${i}`)));
+
+    const results = await Promise.all(devices.map((d) => api.post(`/api/devices/${d.id}/allocations`).send({ subnetId: subnet.id })));
+
+    expect(results.map((r) => r.status)).toEqual(Array(30).fill(201));
+    const ips = results.map((r) => r.body.ip as string);
+    expect(new Set(ips).size).toBe(30); // 전부 서로 다른 주소
+    expect(await prisma.ipAllocation.count()).toBe(30);
+  });
+
+  it("주소보다 요청이 많으면 남는 요청은 409 이고, 중복은 여전히 없다", async () => {
+    const subnet = await makeSubnet("10.10.10.0/29"); // 호스트 6개
+    const devices = await Promise.all(Array.from({ length: 10 }, (_, i) => makeDevice(`pc${i}`)));
+    const results = await Promise.all(devices.map((d) => api.post(`/api/devices/${d.id}/allocations`).send({ subnetId: subnet.id })));
+    const ok = results.filter((r) => r.status === 201);
+    expect(ok).toHaveLength(6);
+    expect(results.filter((r) => r.status === 409)).toHaveLength(4);
+    expect(new Set(ok.map((r) => r.body.ip)).size).toBe(6);
+  });
+
+  it("같은 주소를 동시에 10번 요청하면 한 번만 성공한다", async () => {
+    const subnet = await makeSubnet();
+    const devices = await Promise.all(Array.from({ length: 10 }, (_, i) => makeDevice(`pc${i}`)));
+    const results = await Promise.all(
+      devices.map((d) => api.post(`/api/devices/${d.id}/allocations`).send({ subnetId: subnet.id, ip: "10.10.10.9" })),
+    );
+    expect(results.filter((r) => r.status === 201)).toHaveLength(1);
+    expect(results.filter((r) => r.status === 409)).toHaveLength(9);
+  });
+
+  it("MAC 은 표기를 맞춰 저장하고, 같은 MAC 은 한 장비에만 적을 수 있다", async () => {
+    const created = await api.post("/api/devices").send({ name: "pc1", mac: "AA-BB-CC-DD-EE-01" });
+    expect(created.body.mac).toBe("aa:bb:cc:dd:ee:01");
+    const dup = await api.post("/api/devices").send({ name: "pc2", mac: "aa:bb:cc:dd:ee:01" });
+    expect(dup.status).toBe(409);
+    expect((await api.post("/api/devices").send({ name: "pc3", mac: "잘못된값" })).status).toBe(400);
+  });
+
+  it("할당이 남아 있는 서브넷은 지울 수 없다", async () => {
+    const subnet = await makeSubnet();
+    const d = await makeDevice("pc1");
+    await api.post(`/api/devices/${d.id}/allocations`).send({ subnetId: subnet.id });
+    expect((await api.delete(`/api/subnets/${subnet.id}`)).status).toBe(409);
+  });
+});
