@@ -24,8 +24,22 @@
 | 주소 지도 | 서브넷의 주소를 칸으로 늘어놓아 빈 곳·할당·스캔 결과를 한눈에 본다 |
 | 장애 통계 | 심각도·분류, 평균 해결 시간, 분류별·장비별 건수 |
 
-제외한 것: IPv6, DHCP 연동, SNMP, 실제 회사망 적용. 더 자세한 것은 [API 명세](docs/api.md)와
-[데이터 구조](docs/database.md)에 있다.
+제외한 것: IPv6, DHCP 연동, SNMP, 실제 회사망 적용.
+
+## 문서와 발표 자료
+
+| 무엇 | 어디 |
+| --- | --- |
+| 전체 코드를 설명하는 보고서 (23개 절, 실제 코드 인용) | [docs/IP_장비관리시스템_최종_코드리뷰_보고서.md](docs/IP_장비관리시스템_최종_코드리뷰_보고서.md) |
+| 직접 눌러 보며 배우는 학습 가이드 (브라우저로 열기) | [docs/IP_장비관리시스템_작동원리_학습가이드.html](docs/IP_장비관리시스템_작동원리_학습가이드.html) |
+| 진단에서 찾은 문제와 고친 내용 | [docs/사전진단_및_수정내역.md](docs/사전진단_및_수정내역.md) |
+| 테스트 결과 (실행한 것과 안 한 것) | [docs/테스트_결과보고서.md](docs/테스트_결과보고서.md) |
+| API 명세 / 데이터 구조(ERD) | [docs/api.md](docs/api.md) / [docs/database.md](docs/database.md) |
+| 최종 발표 자료 (18장, 발표자 노트 포함) | [presentation/IP_장비관리시스템_최종발표.pptx](presentation/IP_장비관리시스템_최종발표.pptx) |
+| 15분 발표 대본과 예상 질문 15개 | [docs/IP_장비관리시스템_15분_발표대본.md](docs/IP_장비관리시스템_15분_발표대본.md) |
+| 시연 순서 | [docs/시연_시나리오.md](docs/시연_시나리오.md) |
+| 화면 캡처 | `docs/screenshots/` |
+
 
 ## 구조
 
@@ -37,9 +51,13 @@ backend/             Node.js · Express · Prisma · MySQL
   src/lib/               계산만 하는 순수 함수 (ip, vlsm, reconcile, scanScope, csv)
   src/services/          DB·스캐너를 쓰는 로직 (IP 할당, 스캔, CSV 가져오기)
   src/audit.ts           변경 이력 남기기
+  src/security.ts        다른 웹사이트에서 온 요청 차단
   src/routes/            HTTP API
   tests/                 unit(계산) · integration(API+DB) · lab(진짜 실습망)
 frontend/            React · TypeScript (Vite)
+e2e/                 브라우저로 화면 전체 흐름을 시험
+docs/                보고서, 학습 가이드, API 명세, 발표 대본
+presentation/        최종 발표 자료
 ```
 
 ```
@@ -54,7 +72,18 @@ frontend/            React · TypeScript (Vite)
 
 ## 실행 방법
 
-필요한 것: Docker(Compose 포함), Node.js 22 이상.
+필요한 것: Docker(Compose 포함), Node.js 22 이상. 개발과 시험은 리눅스에서 했다(Windows 의 Docker Desktop 에서는 확인하지 않았다).
+
+### 환경변수 (`backend/.env`)
+
+| 이름 | 기본값 | 뜻 |
+| --- | --- | --- |
+| `DATABASE_URL` | `mysql://root:ipam@127.0.0.1:3307/ipam` | 대장 DB. `docker-compose.yml` 의 db 서비스에 맞춘 값 |
+| `SCANNER_URL` | `http://127.0.0.1:4100` | 스캐너 컨테이너 |
+| `PORT` | `4000` | 백엔드 포트 |
+| `ALLOWED_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | API 를 부를 수 있는 화면의 출처. 프런트엔드 주소를 바꾸면 여기도 바꾼다 |
+
+`.env` 는 저장소에 올리지 않는다. DB 비밀번호 `ipam` 은 실습용이다.
 
 ```bash
 # 1. 실습망과 DB 띄우기 (저장소 루트에서)
@@ -75,6 +104,22 @@ npm run dev                 # http://localhost:5173
 ```
 
 끝낼 때는 `docker compose down` (DB 데이터까지 지우려면 `docker compose down -v`).
+
+### 주요 기능 사용법
+
+1. **서브넷 설계** — 전체 범위와 부서별 장비 수를 넣고 '계산하기' → '이 설계를 대장에 등록'. (예시 대장에는 이미 등록되어 있어 겹침 오류가 난다.)
+2. **장비·IP 할당** — 장비를 등록하고 목록에서 'IP 할당'. IP 칸을 비우면 가장 낮은 빈 주소를 준다. 엑셀 대장은 CSV 로 가져온다.
+3. **스캔·대장 대조** — '전체 스캔' 또는 서브넷 단추. 결과에서 미등록 장비를 등록하거나, MAC 을 고치거나, 장애로 기록한다.
+4. **장애·조치 이력** — 장애를 기록하고 조치를 추가한다. '조치하고 해결 처리'로 닫는다.
+5. 왼쪽 아래 **작업자 이름**을 적어 두면 변경 이력에 남는다.
+
+### 주의 사항
+
+- **실습망만 스캔한다.** 스캐너의 허용 범위(`ALLOWED_CIDRS`)를 실제 망으로 바꾸지 않는다. 허락 없는 스캔은 공격으로 볼 수 있다.
+- `npm run db:seed` 는 대장을 **비우고** 예시 데이터를 넣는다.
+- 로그인이 없다. 백엔드·DB·스캐너는 내 컴퓨터(127.0.0.1)에서만 접속을 받도록 되어 있고, 그대로 둔다.
+- 스캔 도중 백엔드를 끄면 그 스캔은 다음에 켤 때 '실패'로 정리된다.
+- DB 백업: `docker compose exec db mysqldump -pipam ipam > backup.sql`, 복구: `docker compose exec -T db mysql -pipam ipam < backup.sql`
 
 ### 실습망 구성
 
@@ -102,11 +147,22 @@ IP 할당 20개, 장애 이력 10건. 제조사·모델·사용자 이름과 장
 
 ```bash
 cd backend
-npm test            # 계산 로직 단위 테스트 (DB·Docker 불필요)
-npm run test:int    # API + DB 통합 테스트 (docker compose 의 db 필요, ipam_test DB 사용)
-npm run test:lab    # 진짜 스캐너로 실습망을 스캔하는 시험 (docker compose 전체 필요)
+npm test            # 계산 로직 단위 테스트 105개 (DB·Docker 불필요)
+npm run test:int    # API + DB 통합 테스트 55개 (docker compose 의 db 필요, ipam_test DB 사용)
+npm run test:lab    # 진짜 스캐너로 실습망을 스캔하는 시험 8개 (docker compose 전체 필요)
 npm run typecheck
 ```
+
+화면 전체 흐름(27개)은 브라우저로 시험한다. 백엔드·프런트엔드를 켜고 `npm run db:seed` 를 한 뒤:
+
+```bash
+cd e2e
+npm install
+npx playwright install chromium
+node ui-check.cjs
+```
+
+2026-11-16 기준 195개가 모두 통과했다. 자세한 것은 [테스트 결과 보고서](docs/테스트_결과보고서.md).
 
 보고서의 최소 성공 기준과 그것을 확인하는 테스트:
 
@@ -117,7 +173,7 @@ npm run typecheck
 | 미등록 장비 탐지 100% | `tests/lab/lab.test.ts` (미등록 2대를 모두, 그 2대만 찾는지) |
 | 응답 없는 장비의 '없음' 오표시 0건 | `tests/unit/reconcile.test.ts`, `tests/lab/lab.test.ts` |
 
-추가 기능은 `tests/unit/csv.test.ts` 와 `tests/integration/extras.test.ts` 가 확인한다.
+추가 기능은 `tests/unit/csv.test.ts`, `tests/integration/extras.test.ts` 가, 진단에서 고친 문제는 `tests/integration/hardening.test.ts` 가 확인한다.
 
 ## 먼저 확정한 두 가지 규칙
 
@@ -185,4 +241,5 @@ spare-monitor,기타,보관,,,2026-01-12,
 - Docker 실습망은 스위치·VLAN·DHCP 가 있는 실제 회사망과 다르다. 여기서의 탐지율을 실제 환경의
   성능으로 주장할 수 없다.
 - ARP 스캔은 스캐너가 같은 서브넷에 직접 붙어 있을 때만 된다. 라우터 너머의 망은 ping 만 가능하다.
-- 로그인·권한 기능이 없다. 백엔드는 내 컴퓨터(127.0.0.1)에서만 접속을 받는다.
+- 로그인·권한 기능이 없다. 백엔드는 내 컴퓨터(127.0.0.1)에서만 접속을 받고, 우리 화면이 아닌 출처의 요청은 거부한다.
+- Windows 의 Docker Desktop 에서는 실행해 보지 않았다.

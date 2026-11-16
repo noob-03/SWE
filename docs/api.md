@@ -10,6 +10,8 @@
 | 404 | 없는 대상 |
 | 409 | 대장의 규칙과 충돌 (IP·MAC·이름 중복, 서브넷 겹침, 남은 주소 없음 등) |
 
+우리 화면이 아닌 출처(`Origin`)나 내 컴퓨터가 아닌 호스트 이름으로 온 요청은 403 이다(`ALLOWED_ORIGINS`).
+
 대장을 바꾸는 요청에 `x-actor` 헤더(이름을 `encodeURIComponent` 한 값)를 붙이면 변경 이력에 작업자로 남는다.
 
 ## 현황
@@ -70,10 +72,11 @@
 
 | 메서드 | 경로 | 본문 | 설명 |
 | --- | --- | --- | --- |
-| POST | `/scans` | `{ subnetId }` 또는 `{ cidr }` | 스캔하고 대조 결과를 돌려준다. 등록되지 않은 `cidr` 는 403 |
+| POST | `/scans` | `{ subnetId }` 또는 `{ cidr }` | 스캔하고 대조 결과를 돌려준다. 등록되지 않은 `cidr` 는 403, 그 서브넷을 이미 스캔 중이면 409 |
 | POST | `/scans/all` | | 등록된 서브넷을 차례로 모두 스캔 |
 | GET | `/scans?subnetId=` | | 스캔 기록(최근 50번) |
-| GET | `/scans/:id` | | 스캔 한 번의 대조 결과 |
+| GET | `/scans/:id` | | 스캔 한 번의 대조 결과. `changes` 에 바로 앞 스캔과 달라진 주소가 들어 있다 |
+| GET | `/scans/:id/export.csv` | | 대조 결과를 CSV 로 내려받기 |
 | GET | `/ips/:ip/history` | | 한 IP 의 스캔 이력(최근 30번) |
 | POST | `/scan-results/:id/register` | `{ name, type?, owner? }` | 미등록 판정을 대장에 등록(스캔에서 본 MAC 으로 장비를 만들고 그 IP 를 할당) |
 | POST | `/scan-results/:id/accept-mac` | | MAC 불일치 판정을 반영(대장의 MAC 을 실제 값으로) |
@@ -99,7 +102,7 @@
 | GET | `/incidents/stats` | | 건수, 평균 해결 시간, 분류별·심각도별·장비별 건수 |
 | GET | `/incidents/:id` | | 장애 한 건과 조치들 |
 | POST | `/incidents/:id/actions` | `{ note, actor?, resolve? }` | 조치 추가. `resolve: true` 면 해결 처리까지 |
-| PATCH | `/incidents/:id` | `{ status }` | 상태 변경(다시 열기 등) |
+| PATCH | `/incidents/:id` | `{ status?, title?, severity?, category?, description? }` | 수정. 보낸 칸만 바뀐다. 삭제 API 는 없다 |
 
 `severity`: `LOW` `MEDIUM` `HIGH`
 
@@ -116,4 +119,4 @@
 | 메서드 | 경로 | 본문 | 설명 |
 | --- | --- | --- | --- |
 | GET | `/health` | | 스캐너의 인터페이스와 허용 범위 |
-| POST | `/scan` | `{ cidr }` | ping·ARP 스캔. `ALLOWED_CIDRS` 밖이면 403 |
+| POST | `/scan` | `{ cidr }` | ping·ARP 스캔. `ALLOWED_CIDRS` 밖이면 403, `Origin` 헤더가 있으면 403, JSON 이 아니면 415, 다른 스캔이 돌고 있으면 429 |
