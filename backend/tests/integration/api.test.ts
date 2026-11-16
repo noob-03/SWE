@@ -215,3 +215,35 @@ describe("③ 스캔과 대장 대조", () => {
     expect(run.results).toHaveLength(0);
   });
 });
+
+describe("④ 장애·조치 이력", () => {
+  it("장애를 등록하고, 조치를 쌓고, 해결로 닫는다", async () => {
+    const d = await makeDevice("printer");
+    const created = await api.post("/api/incidents").send({ title: "인쇄 불가", deviceId: d.id, ip: "10.10.10.20" });
+    expect(created.status).toBe(201);
+    expect(created.body.status).toBe("OPEN");
+
+    await api.post(`/api/incidents/${created.body.id}/actions`).send({ note: "케이블 확인", actor: "이준영" });
+    const done = await api.post(`/api/incidents/${created.body.id}/actions`).send({ note: "드라이버 재설치", resolve: true });
+    expect(done.body.status).toBe("RESOLVED");
+    expect(done.body.resolvedAt).not.toBeNull();
+    expect(done.body.actions.map((a: { note: string }) => a.note)).toEqual(["케이블 확인", "드라이버 재설치"]);
+
+    expect((await api.get("/api/incidents?status=OPEN")).body).toHaveLength(0);
+    expect((await api.get(`/api/incidents?deviceId=${d.id}`)).body).toHaveLength(1);
+  });
+
+  it("장비를 지워도 장애 이력은 남는다", async () => {
+    const d = await makeDevice("old-pc");
+    await api.post("/api/incidents").send({ title: "부팅 불가", deviceId: d.id });
+    await api.delete(`/api/devices/${d.id}`);
+    const list = await api.get("/api/incidents");
+    expect(list.body).toHaveLength(1);
+    expect(list.body[0].deviceId).toBeNull();
+  });
+
+  it("제목 없는 장애, 없는 장비는 거부", async () => {
+    expect((await api.post("/api/incidents").send({ title: "" })).status).toBe(400);
+    expect((await api.post("/api/incidents").send({ title: "x", deviceId: 99999 })).status).toBe(404);
+  });
+});
