@@ -1,0 +1,28 @@
+import cors from "cors";
+import express, { type ErrorRequestHandler } from "express";
+import { ZodError } from "zod";
+import { HttpError } from "./errors.js";
+
+export const app = express();
+app.use(cors());
+app.use(express.json());
+
+app.use("/api", (_req, res) => {
+  res.status(404).json({ error: "없는 경로입니다" });
+});
+
+// 모든 오류가 모이는 곳. Express 5 는 async 핸들러에서 던진 오류도 여기로 보낸다.
+const onError: ErrorRequestHandler = (err, _req, res, _next) => {
+  if (err instanceof HttpError) {
+    res.status(err.status).json({ error: err.message });
+  } else if (err instanceof ZodError) {
+    const first = err.issues[0];
+    res.status(400).json({ error: `입력이 올바르지 않습니다: ${first.path.join(".")} - ${first.message}` });
+  } else if (err instanceof SyntaxError) {
+    res.status(400).json({ error: "JSON 형식이 아닙니다" });
+  } else {
+    console.error(err);
+    res.status(500).json({ error: "서버 오류" });
+  }
+};
+app.use(onError);

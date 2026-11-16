@@ -1,0 +1,169 @@
+// IP 대장의 데이터 구조.
+// 나중에 바꾸기 어려운 부분이라 먼저 확정했다. 핵심 규칙은 DB 제약으로 지킨다.
+//   - 같은 IP 는 한 번만 할당된다      -> IpAllocation.ip @unique
+//   - 같은 MAC 은 한 장비에만 적힌다    -> Device.mac @unique
+//   - 같은 서브넷은 한 번만 등록된다    -> Subnet @@unique([network, prefix])
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+model Department {
+  id        Int      @id @default(autoincrement())
+  name      String   @unique @db.VarChar(50)
+  createdAt DateTime @default(now())
+  subnets   Subnet[]
+  devices   Device[]
+}
+
+// 부서망. 주소는 사람이 읽는 문자열과, 범위 비교용 정수를 함께 저장한다.
+model Subnet {
+  id           Int      @id @default(autoincrement())
+  name         String   @db.VarChar(50)
+  network      String   @db.VarChar(15) // "10.10.10.0"
+  prefix       Int      @db.UnsignedTinyInt // 26
+  networkInt   Int      @db.UnsignedInt // 네트워크 주소 (정수)
+  broadcastInt Int      @db.UnsignedInt // 브로드캐스트 주소 (정수)
+  note         String?  @db.VarChar(200)
+  createdAt    DateTime @default(now())
+
+  department   Department     @relation(fields: [departmentId], references: [id])
+  departmentId Int
+  allocations  IpAllocation[]
+  scanRuns     ScanRun[]
+
+  @@unique([network, prefix])
+  @@index([networkInt, broadcastInt])
+}
+
+enum DeviceType {
+  PC
+  SERVER
+  PRINTER
+  NETWORK
+  OTHER
+}
+
+model Device {
+  id        Int        @id @default(autoincrement())
+  name      String     @unique @db.VarChar(50)
+  type      DeviceType @default(PC)
+  mac       String?    @unique @db.VarChar(17) // "aa:bb:cc:dd:ee:ff", 모르면 null
+  owner     String?    @db.VarChar(50) // 사용자·담당자
+  note      String?    @db.VarChar(200)
+  createdAt DateTime   @default(now())
+
+  department   Department?    @relation(fields: [departmentId], references: [id])
+  departmentId Int?
+  allocations  IpAllocation[]
+  incidents    Incident[]
+}
+
+// "이 IP 는 이 장비 것" 이라는 대장의 한 줄.
+model IpAllocation {
+  id        Int      @id @default(autoincrement())
+  ip        String   @unique @db.VarChar(15) // IP 중복 할당을 DB 가 막는다
+  ipInt     Int      @db.UnsignedInt
+  createdAt DateTime @default(now())
+
+  subnet   Subnet @relation(fields: [subnetId], references: [id])
+  subnetId Int
+  device   Device @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  deviceId Int
+
+  @@index([subnetId, ipInt])
+}
+
+enum ScanStatus {
+  RUNNING
+  DONE
+  FAILED
+}
+
+// 스캔 한 번의 기록
+model ScanRun {
+  id           Int        @id @default(autoincrement())
+  status       ScanStatus @default(RUNNING)
+  startedAt    DateTime   @default(now())
+  finishedAt   DateTime?
+  hostsScanned Int        @default(0)
+  error        String?    @db.VarChar(300)
+  // 대조 결과 요약
+  okCount           Int @default(0)
+  noResponseCount   Int @default(0)
+  unregisteredCount Int @default(0)
+  macMismatchCount  Int @default(0)
+
+  subnet   Subnet       @relation(fields: [subnetId], references: [id], onDelete: Cascade)
+  subnetId Int
+  results  ScanResult[]
+
+  @@index([subnetId, startedAt])
+}
+
+enum Verdict {
+  OK
+  NO_RESPONSE
+  UNREGISTERED
+  MAC_MISMATCH
+}
+
+// 스캔 시점의 대조 결과 한 줄. 대장이 나중에 바뀌어도 그때의 판정이 남도록
+// 장비 이름과 MAC 을 복사해 둔다(스냅숏).
+model ScanResult {
+  id          Int     @id @default(autoincrement())
+  ip          String  @db.VarChar(15)
+  ipInt       Int     @db.UnsignedInt
+  verdict     Verdict
+  pingOk      Boolean
+  arpOk       Boolean
+  observedMac String? @db.VarChar(17)
+  ledgerMac   String? @db.VarChar(17)
+  deviceId    Int?
+  deviceName  String? @db.VarChar(50)
+  note        String  @db.VarChar(200)
+
+  scanRun   ScanRun @relation(fields: [scanRunId], references: [id], onDelete: Cascade)
+  scanRunId Int
+
+  @@index([scanRunId, ipInt])
+}
+
+enum IncidentStatus {
+  OPEN
+  RESOLVED
+}
+
+// 장애 한 건
+model Incident {
+  id          Int            @id @default(autoincrement())
+  title       String         @db.VarChar(100)
+  description String?        @db.Text
+  ip          String?        @db.VarChar(15)
+  status      IncidentStatus @default(OPEN)
+  occurredAt  DateTime       @default(now())
+  resolvedAt  DateTime?
+  createdAt   DateTime       @default(now())
+
+  device   Device?          @relation(fields: [deviceId], references: [id], onDelete: SetNull)
+  deviceId Int?
+  actions  IncidentAction[]
+
+  @@index([status, occurredAt])
+}
+
+// 장애에 대한 조치 한 줄 (시간순으로 쌓인다)
+model IncidentAction {
+  id        Int      @id @default(autoincrement())
+  note      String   @db.Text
+  actor     String?  @db.VarChar(50)
+  createdAt DateTime @default(now())
+
+  incident   Incident @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+  incidentId Int
+}
