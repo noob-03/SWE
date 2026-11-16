@@ -1,0 +1,7 @@
+{
+  "name": "ipam-e2e",
+  "private": true,
+  "description": "브라우저로 화면 전체 흐름을 시험한다",
+  "scripts": { "test": "node ui-check.cjs" },
+  "devDependencies": { "playwright": "^1.50.0" }
+}
