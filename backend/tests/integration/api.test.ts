@@ -4,6 +4,7 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { app } from "../../src/app.js";
 import { prisma } from "../../src/db.js";
 import { clearAll } from "../../src/labLedger.js";
+import { runScan } from "../../src/services/scan.js";
 
 const api = request(app);
 
@@ -146,5 +147,71 @@ describe("② 장비 등록과 IP 할당", () => {
     const d = await makeDevice("pc1");
     await api.post(`/api/devices/${d.id}/allocations`).send({ subnetId: subnet.id });
     expect((await api.delete(`/api/subnets/${subnet.id}`)).status).toBe(409);
+  });
+});
+
+describe("③ 스캔과 대장 대조", () => {
+  it("등록되지 않은 범위의 스캔 요청은 403 이고 스캔 기록도 남지 않는다", async () => {
+    await makeSubnet("10.10.10.0/28");
+    for (const cidr of ["8.8.8.0/24", "10.10.10.0/24", "10.10.10.16/28", "10.10.10.3/28"]) {
+      const res = await api.post("/api/scans").send({ cidr });
+      expect(res.status, cidr).toBe(403);
+    }
+    expect(await prisma.scanRun.count()).toBe(0);
+  });
+
+  it("스캔 결과를 대장과 대조해 저장하고, 대장은 바꾸지 않는다", async () => {
+    const subnet = await makeSubnet("10.10.10.0/28");
+    const ok = await makeDevice("ok", "aa:aa:aa:aa:aa:01");
+    const off = await makeDevice("off", "aa:aa:aa:aa:aa:02");
+    const swapped = await makeDevice("swapped", "aa:aa:aa:aa:aa:03");
+    await api.post(`/api/devices/${ok.id}/allocations`).send({ subnetId: subnet.id, ip: "10.10.10.1" });
+    await api.post(`/api/devices/${off.id}/allocations`).send({ subnetId: subnet.id, ip: "10.10.10.2" });
+    await api.post(`/api/devices/${swapped.id}/allocations`).send({ subnetId: subnet.id, ip: "10.10.10.3" });
+
+    const fakeScanner = async () => ({
+      hostsScanned: 14,
+      hosts: [
+        { ip: "10.10.10.1", pingOk: true, arpOk: true, mac: "aa:aa:aa:aa:aa:01" },
+        { ip: "10.10.10.3", pingOk: true, arpOk: true, mac: "ff:ff:ff:ff:ff:03" },
+        { ip: "10.10.10.9", pingOk: false, arpOk: true, mac: "ee:ee:ee:ee:ee:09" },
+        { ip: "172.16.0.1", pingOk: true, arpOk: true, mac: "11:11:11:11:11:11" }, // 범위 밖: 버려야 한다
+      ],
+    });
+    const run = await runScan(subnet.id, fakeScanner);
+
+    expect(run.status).toBe("DONE");
+    expect(run.results.map((r) => [r.ip, r.verdict])).toEqual([
+      ["10.10.10.1", "OK"],
+      ["10.10.10.2", "NO_RESPONSE"],
+      ["10.10.10.3", "MAC_MISMATCH"],
+      ["10.10.10.9", "UNREGISTERED"],
+    ]);
+    expect(run).toMatchObject({ okCount: 1, noResponseCount: 1, unregisteredCount: 1, macMismatchCount: 1 });
+
+    // 응답이 없던 장비도, MAC 이 달랐던 장비도 대장에 그대로 남아 있다.
+    expect(await prisma.ipAllocation.count()).toBe(3);
+    expect((await prisma.device.findUniqueOrThrow({ where: { id: swapped.id } })).mac).toBe("aa:aa:aa:aa:aa:03");
+  });
+
+  it("자동 할당은 마지막 스캔에서 미등록 장비가 쓰고 있던 주소를 피한다", async () => {
+    const subnet = await makeSubnet("10.10.10.0/28");
+    await runScan(subnet.id, async () => ({
+      hostsScanned: 14,
+      hosts: [{ ip: "10.10.10.1", pingOk: true, arpOk: true, mac: "ee:ee:ee:ee:ee:01" }],
+    }));
+    const d = await makeDevice("new-pc");
+    const res = await api.post(`/api/devices/${d.id}/allocations`).send({ subnetId: subnet.id });
+    expect(res.body.ip).toBe("10.10.10.2");
+  });
+
+  it("스캐너가 실패하면 FAILED 로 기록하고 대장은 그대로다", async () => {
+    const subnet = await makeSubnet();
+    const run = await runScan(subnet.id, async () => {
+      throw new Error("스캐너 꺼짐");
+    });
+    expect(run.status).toBe("FAILED");
+    expect(run.error).toMatch(/스캐너 꺼짐/);
+    expect(run.results).toHaveLength(0);
   });
 });
