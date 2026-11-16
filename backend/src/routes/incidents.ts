@@ -1,6 +1,7 @@
-import { IncidentStatus } from "@prisma/client";
+import { IncidentStatus, Severity } from "@prisma/client";
 import { Router } from "express";
 import { z } from "zod";
+import { audit } from "../audit.js";
 import { prisma } from "../db.js";
 import { asBadRequest, idParam, notFound } from "../errors.js";
 import { intToIp, ipToInt } from "../lib/ip.js";
@@ -20,6 +21,8 @@ router.post("/incidents", async (req, res) => {
   const body = z
     .object({
       title: z.string().trim().min(1).max(100),
+      severity: z.nativeEnum(Severity).default("MEDIUM"),
+      category: z.string().trim().max(30).nullish(),
       description: z.string().trim().optional(),
       deviceId: z.number().int().nullish(),
       ip: z.string().trim().nullish(),
@@ -28,7 +31,34 @@ router.post("/incidents", async (req, res) => {
     .parse(req.body);
   if (body.deviceId && !(await prisma.device.findUnique({ where: { id: body.deviceId } }))) throw notFound("없는 장비입니다");
   const ip = body.ip ? asBadRequest(() => intToIp(ipToInt(body.ip!))) : null;
-  res.status(201).json(await prisma.incident.create({ data: { ...body, ip }, include }));
+  const incident = await prisma.incident.create({ data: { ...body, category: body.category || null, ip }, include });
+  await audit(req, "장애 기록", "incident", incident.id, `장애 기록: ${incident.title}`);
+  res.status(201).json(incident);
+});
+
+// 장애 통계: 건수, 평균 해결 시간, 분류별·장비별 건수
+// 주의: "/incidents/:id" 보다 먼저 등록해야 한다.
+router.get("/incidents/stats", async (_req, res) => {
+  const all = await prisma.incident.findMany({ include: { device: { select: { name: true } } } });
+  const resolved = all.filter((i) => i.resolvedAt);
+  const hours = resolved.map((i) => (i.resolvedAt!.getTime() - i.occurredAt.getTime()) / 3_600_000);
+  const countBy = (key: (i: (typeof all)[number]) => string | null | undefined) => {
+    const counts = new Map<string, number>();
+    for (const i of all) {
+      const k = key(i);
+      if (k) counts.set(k, (counts.get(k) ?? 0) + 1);
+    }
+    return [...counts].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count);
+  };
+  res.json({
+    total: all.length,
+    open: all.length - resolved.length,
+    resolved: resolved.length,
+    avgResolveHours: hours.length ? Math.round((hours.reduce((a, b) => a + b, 0) / hours.length) * 10) / 10 : null,
+    byCategory: countBy((i) => i.category ?? "미분류"),
+    bySeverity: countBy((i) => i.severity),
+    byDevice: countBy((i) => i.device?.name).slice(0, 5),
+  });
 });
 
 router.get("/incidents/:id", async (req, res) => {
@@ -50,6 +80,7 @@ router.post("/incidents/:id/actions", async (req, res) => {
     await tx.incidentAction.create({ data: { incidentId: id, note: body.note, actor: body.actor || null } });
     if (body.resolve) await tx.incident.update({ where: { id }, data: { status: "RESOLVED", resolvedAt: new Date() } });
   });
+  await audit(req, body.resolve ? "장애 해결" : "조치 추가", "incident", id, body.note);
   res.status(201).json(await prisma.incident.findUnique({ where: { id }, include }));
 });
 
@@ -58,11 +89,11 @@ router.patch("/incidents/:id", async (req, res) => {
   const id = idParam(req.params.id);
   const body = z.object({ status: z.nativeEnum(IncidentStatus) }).parse(req.body);
   if (!(await prisma.incident.findUnique({ where: { id } }))) throw notFound("없는 장애 기록입니다");
-  res.json(
-    await prisma.incident.update({
-      where: { id },
-      data: { status: body.status, resolvedAt: body.status === "RESOLVED" ? new Date() : null },
-      include,
-    }),
-  );
+  const incident = await prisma.incident.update({
+    where: { id },
+    data: { status: body.status, resolvedAt: body.status === "RESOLVED" ? new Date() : null },
+    include,
+  });
+  await audit(req, body.status === "OPEN" ? "장애 다시 열기" : "장애 해결", "incident", id, incident.title);
+  res.json(incident);
 });

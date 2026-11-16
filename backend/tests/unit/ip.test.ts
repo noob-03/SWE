@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { contains, intToIp, ipToInt, isInside, normalizeMac, overlaps, parseCidr, prefixToMask, usableRange } from "../../src/lib/ip.js";
+import { formatCidr, isLocallyAdministeredMac, isPrivate, rangeToCidrs, toBinary, contains, intToIp, ipToInt, isInside, normalizeMac, overlaps, parseCidr, prefixToMask, usableRange } from "../../src/lib/ip.js";
 
 describe("ipToInt / intToIp", () => {
   it.each([
@@ -74,4 +74,30 @@ describe("normalizeMac", () => {
     expect(normalizeMac(m)).toBe("aa:bb:cc:dd:ee:ff"),
   );
   it.each(["aa:bb:cc:dd:ee", "zz:bb:cc:dd:ee:ff", ""])("잘못된 MAC %s 는 거부", (m) => expect(() => normalizeMac(m)).toThrow());
+});
+
+describe("그 밖의 계산", () => {
+  it.each([
+    ["10.1.2.3", true],
+    ["172.16.0.1", true],
+    ["172.31.255.255", true],
+    ["172.32.0.1", false],
+    ["192.168.100.1", true],
+    ["8.8.8.8", false],
+  ])("사설 주소 %s -> %s", (ip, expected) => expect(isPrivate(ipToInt(ip))).toBe(expected));
+
+  it("2진수 표기", () => expect(toBinary(ipToInt("255.255.255.192"))).toBe("11111111.11111111.11111111.11000000"));
+
+  it("로컬 관리 MAC", () => {
+    expect(isLocallyAdministeredMac("02:42:0a:0a:0a:0b")).toBe(true); // Docker 가 만든 주소
+    expect(isLocallyAdministeredMac("00:11:22:33:44:55")).toBe(false);
+  });
+
+  it("범위를 CIDR 블록으로 쪼갠다", () => {
+    const blocks = rangeToCidrs(ipToInt("10.10.10.112"), ipToInt("10.10.10.255")).map(formatCidr);
+    expect(blocks).toEqual(["10.10.10.112/28", "10.10.10.128/25"]);
+    expect(rangeToCidrs(ipToInt("10.0.0.0"), ipToInt("10.0.0.255")).map(formatCidr)).toEqual(["10.0.0.0/24"]);
+    expect(rangeToCidrs(ipToInt("10.0.0.1"), ipToInt("10.0.0.2")).map(formatCidr)).toEqual(["10.0.0.1/32", "10.0.0.2/32"]);
+    expect(rangeToCidrs(5, 4)).toEqual([]);
+  });
 });

@@ -5,7 +5,7 @@
 //   2. 각 부서에 "호스트 수 + 2(네트워크·브로드캐스트)" 를 담을 수 있는 가장 작은 블록을 준다.
 //   3. 블록은 앞에서부터 빈틈없이 이어 붙인다.
 // 큰 것부터 놓으면 블록 크기가 2의 거듭제곱이라 정렬(alignment)이 저절로 맞는다.
-import { type Cidr, blockSize, formatCidr, intToIp, parseCidr, prefixToMask, usableRange } from "./ip.js";
+import { type Cidr, blockSize, formatCidr, intToIp, isPrivate, parseCidr, prefixToMask, rangeToCidrs, toBinary, usableRange } from "./ip.js";
 
 export interface VlsmRequest {
   name: string; // 부서 이름
@@ -23,6 +23,8 @@ export interface VlsmSubnet {
   lastHost: string;
   broadcast: string;
   usableHosts: number;
+  spareHosts: number; // 요청한 수를 채우고 남는 호스트 주소
+  reason: string; // 이 크기가 된 이유(계산 과정)
 }
 
 export interface VlsmPlan {
@@ -30,6 +32,7 @@ export interface VlsmPlan {
   subnets: VlsmSubnet[];
   usedAddresses: number;
   freeAddresses: number;
+  freeBlocks: string[]; // 아직 아무에게도 주지 않은 범위
 }
 
 // 호스트 n 대를 담을 수 있는 가장 긴 프리픽스. 50대 -> /26 (62대), 2대 -> /30
@@ -41,7 +44,7 @@ export function prefixForHosts(hosts: number): number {
   throw new Error("호스트 수가 너무 큽니다");
 }
 
-export function describeSubnet(c: Cidr): Omit<VlsmSubnet, "name" | "hostsRequested"> {
+export function describeSubnet(c: Cidr): Omit<VlsmSubnet, "name" | "hostsRequested" | "spareHosts" | "reason"> {
   const r = usableRange(c);
   return {
     cidr: formatCidr(c),
@@ -81,7 +84,15 @@ export function planVlsm(baseCidr: string, requests: VlsmRequest[]): VlsmPlan {
       throw new Error(`주소가 모자랍니다: '${req.name}'(${req.hosts}대)를 놓을 자리가 없습니다`);
     }
     const cidr: Cidr = { network: cursor, broadcast: cursor + size - 1, prefix };
-    subnets.push({ name: req.name, hostsRequested: req.hosts, ...describeSubnet(cidr) });
+    subnets.push({
+      name: req.name,
+      hostsRequested: req.hosts,
+      ...describeSubnet(cidr),
+      spareHosts: size - 2 - req.hosts,
+      reason:
+        `장비 ${req.hosts}대 + 네트워크·브로드캐스트 2개 = ${req.hosts + 2}개 필요 → ` +
+        `이를 담는 가장 작은 2의 거듭제곱은 ${size} → 호스트 비트 ${32 - prefix}개, /${prefix}`,
+    });
     cursor += size;
   }
 
@@ -91,5 +102,22 @@ export function planVlsm(baseCidr: string, requests: VlsmRequest[]): VlsmPlan {
     subnets,
     usedAddresses,
     freeAddresses: blockSize(base.prefix) - usedAddresses,
+    freeBlocks: rangeToCidrs(cursor, base.broadcast).map(formatCidr),
+  };
+}
+
+// IP 계산기: CIDR 하나를 풀어서 설명한다. "10.10.10.77/26" 처럼 호스트 주소를 넣어도 된다.
+export function explainCidr(text: string) {
+  const c = parseCidr(text);
+  const mask = 2 ** 32 - blockSize(c.prefix);
+  return {
+    input: text.trim(),
+    ...describeSubnet(c),
+    totalAddresses: blockSize(c.prefix),
+    wildcard: intToIp(blockSize(c.prefix) - 1),
+    maskBinary: toBinary(mask),
+    networkBinary: toBinary(c.network),
+    hostBits: 32 - c.prefix,
+    isPrivate: isPrivate(c.network),
   };
 }

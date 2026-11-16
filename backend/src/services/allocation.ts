@@ -19,6 +19,7 @@ export async function allocateIp(deviceId: number, subnetId: number, requestedIp
       const subnet = await tx.subnet.findUniqueOrThrow({ where: { id: subnetId } });
       const device = await tx.device.findUnique({ where: { id: deviceId } });
       if (!device) throw notFound("없는 장비입니다");
+      if (device.status === "RETIRED") throw conflict(`${device.name} 은(는) 폐기한 장비라 IP 를 줄 수 없습니다`);
 
       const range = usableRange({ network: subnet.networkInt, broadcast: subnet.broadcastInt, prefix: subnet.prefix });
 

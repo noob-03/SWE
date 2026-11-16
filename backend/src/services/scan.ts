@@ -79,5 +79,25 @@ export async function getScan(id: number) {
     include: { subnet: true, results: { orderBy: { ipInt: "asc" } } },
   });
   if (!run) throw notFound("없는 스캔입니다");
-  return run;
+
+  // '응답 없음'인 주소는 "몇 번째 연속인지"와 "마지막으로 응답한 때"를 붙여 준다.
+  // 한 번 응답이 없는 것과 한 달째 응답이 없는 것은 담당자가 다르게 판단해야 하기 때문이다.
+  const silentIps = run.results.filter((r) => r.verdict === "NO_RESPONSE").map((r) => r.ip);
+  const past = await prisma.scanResult.findMany({
+    where: { ip: { in: silentIps }, scanRun: { subnetId: run.subnetId, status: "DONE", id: { lte: run.id } } },
+    orderBy: { scanRunId: "desc" }, // 최근 것부터
+    select: { ip: true, verdict: true, scanRun: { select: { finishedAt: true } } },
+  });
+
+  const results = run.results.map((r) => {
+    if (r.verdict !== "NO_RESPONSE") return { ...r, noResponseStreak: 0, lastSeenAt: null as Date | null };
+    const history = past.filter((p) => p.ip === r.ip);
+    const firstAlive = history.findIndex((p) => p.verdict !== "NO_RESPONSE");
+    return {
+      ...r,
+      noResponseStreak: firstAlive === -1 ? history.length : firstAlive,
+      lastSeenAt: firstAlive === -1 ? null : history[firstAlive].scanRun.finishedAt,
+    };
+  });
+  return { ...run, results };
 }

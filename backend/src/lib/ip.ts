@@ -75,3 +75,41 @@ export function normalizeMac(text: string): string {
   if (!/^[0-9a-f]{12}$/.test(hex)) throw new Error(`잘못된 MAC 주소: ${text}`);
   return hex.match(/../g)!.join(":");
 }
+
+// 사설 주소(RFC 1918)인가: 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16
+export function isPrivate(ip: number): boolean {
+  return ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"].some((c) => contains(parseCidr(c), ip));
+}
+
+// 32비트를 8비트씩 끊은 2진수 표기. 서브넷 마스크를 눈으로 확인할 때 쓴다.
+export function toBinary(n: number): string {
+  return intToIp(n)
+    .split(".")
+    .map((octet) => Number(octet).toString(2).padStart(8, "0"))
+    .join(".");
+}
+
+// MAC 의 첫 바이트에서 둘째 비트가 1 이면 "로컬 관리 주소"다.
+// 제조사가 공장에서 넣은 주소가 아니라 가상머신·컨테이너·임의 MAC 기능이 만든 주소라는 뜻이다.
+export function isLocallyAdministeredMac(mac: string): boolean {
+  return (parseInt(normalizeMac(mac).slice(0, 2), 16) & 0b10) !== 0;
+}
+
+// start ~ end(포함) 범위를 가장 큰 CIDR 블록들로 쪼갠다. "남은 주소"를 보여 줄 때 쓴다.
+// 예: 10.10.10.112 ~ 10.10.10.255 -> 10.10.10.112/28, 10.10.10.128/25
+export function rangeToCidrs(start: number, end: number): Cidr[] {
+  const blocks: Cidr[] = [];
+  while (start <= end) {
+    // start 에서 시작할 수 있는 가장 큰 블록: start 가 블록 크기의 배수여야 하고 end 를 넘으면 안 된다.
+    let prefix = 32;
+    while (prefix > 0) {
+      const size = blockSize(prefix - 1);
+      if (start % size !== 0 || start + size - 1 > end) break;
+      prefix--;
+    }
+    const size = blockSize(prefix);
+    blocks.push({ network: start, broadcast: start + size - 1, prefix });
+    start += size;
+  }
+  return blocks;
+}

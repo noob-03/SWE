@@ -1,9 +1,10 @@
 import { Router } from "express";
 import { z } from "zod";
+import { audit } from "../audit.js";
 import { prisma } from "../db.js";
 import { asBadRequest, conflict, idParam, notFound } from "../errors.js";
 import { intToIp } from "../lib/ip.js";
-import { describeSubnet, planVlsm } from "../lib/vlsm.js";
+import { describeSubnet, explainCidr, planVlsm } from "../lib/vlsm.js";
 import { createSubnet, createSubnetTx } from "../services/subnets.js";
 
 export const router = Router();
@@ -17,7 +18,9 @@ router.post("/departments", async (req, res) => {
   const body = z.object({ name: z.string().trim().min(1).max(50) }).parse(req.body);
   const exists = await prisma.department.findUnique({ where: { name: body.name } });
   if (exists) throw conflict(`이미 있는 부서입니다: ${body.name}`);
-  res.status(201).json(await prisma.department.create({ data: body }));
+  const dept = await prisma.department.create({ data: body });
+  await audit(req, "부서 등록", "subnet", null, `부서 ${dept.name} 등록`);
+  res.status(201).json(dept);
 });
 
 // ---------- 서브넷 ----------
@@ -42,7 +45,9 @@ router.post("/subnets", async (req, res) => {
     })
     .parse(req.body);
   if (!(await prisma.department.findUnique({ where: { id: body.departmentId } }))) throw notFound("없는 부서입니다");
-  res.status(201).json(await createSubnet(body));
+  const subnet = await createSubnet(body);
+  await audit(req, "서브넷 등록", "subnet", subnet.id, `${subnet.name} ${subnet.network}/${subnet.prefix} 등록`);
+  res.status(201).json(subnet);
 });
 
 // 서브넷 상세: 호스트 주소를 하나씩 늘어놓고, 대장의 할당과 마지막 스캔 결과를 붙인다.
@@ -80,9 +85,10 @@ router.delete("/subnets/:id", async (req, res) => {
   const id = idParam(req.params.id);
   const count = await prisma.ipAllocation.count({ where: { subnetId: id } });
   if (count > 0) throw conflict(`할당된 IP 가 ${count}개 있어 지울 수 없습니다. 먼저 할당을 해제하세요`);
-  await prisma.subnet.delete({ where: { id } }).catch(() => {
+  const subnet = await prisma.subnet.delete({ where: { id } }).catch(() => {
     throw notFound("없는 서브넷입니다");
   });
+  await audit(req, "서브넷 삭제", "subnet", id, `${subnet.name} ${subnet.network}/${subnet.prefix} 삭제`);
   res.status(204).end();
 });
 
@@ -96,6 +102,11 @@ const vlsmBody = z.object({
 router.post("/vlsm/plan", (req, res) => {
   const body = vlsmBody.parse(req.body);
   res.json(asBadRequest(() => planVlsm(body.base, body.departments)));
+});
+
+// IP 계산기: /api/calc?cidr=10.10.10.77/26
+router.get("/calc", (req, res) => {
+  res.json(asBadRequest(() => explainCidr(String(req.query.cidr ?? ""))));
 });
 
 // 설계를 대장에 적용한다: 부서(없으면 만든다)와 서브넷을 한 트랜잭션으로 넣는다.
@@ -114,5 +125,6 @@ router.post("/vlsm/apply", async (req, res) => {
     },
     { isolationLevel: "Serializable" },
   );
+  await audit(req, "서브넷 설계 적용", "subnet", null, `${plan.base} 를 ${created.map((c) => `${c.network}/${c.prefix}`).join(", ")} 로 나눠 등록`);
   res.status(201).json({ plan, created });
 });

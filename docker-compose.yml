@@ -1,6 +1,6 @@
 # IP·장비 관리 시스템 - 실습망
 #
-# 구성: MySQL(대장 DB) + 스캐너 컨테이너 + 부서망 3개 + 장비 컨테이너 14개
+# 구성: MySQL(대장 DB) + 스캐너 컨테이너 + 부서망 3개 + 장비 컨테이너 15개
 # 부서망은 10.10.10.0/24 를 VLSM 으로 나눈 것과 같은 모양이다.
 #   영업부 10.10.10.0/26   (게이트웨이 .1,  스캐너 .2)
 #   개발부 10.10.10.64/27  (게이트웨이 .65, 스캐너 .66)
@@ -58,6 +58,9 @@ services:
   sales-pc3:
     <<: *device
     networks: { sales: { ipv4_address: 10.10.10.13, mac_address: "02:42:0a:0a:0a:0d" } }
+  sales-pc4:
+    <<: *device
+    networks: { sales: { ipv4_address: 10.10.10.15, mac_address: "02:42:0a:0a:0a:0f" } }
   sales-fw-pc: # ping 을 막은 PC
     <<: *device
     sysctls: { net.ipv4.icmp_echo_ignore_all: "1" }

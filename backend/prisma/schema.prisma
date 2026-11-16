@@ -49,14 +49,27 @@ enum DeviceType {
   OTHER
 }
 
+// 장비의 상태. 폐기한 장비에는 IP 를 줄 수 없다.
+enum DeviceStatus {
+  IN_USE // 사용 중
+  STORAGE // 보관(창고)
+  RETIRED // 폐기
+}
+
 model Device {
-  id        Int        @id @default(autoincrement())
-  name      String     @unique @db.VarChar(50)
-  type      DeviceType @default(PC)
-  mac       String?    @unique @db.VarChar(17) // "aa:bb:cc:dd:ee:ff", 모르면 null
-  owner     String?    @db.VarChar(50) // 사용자·담당자
-  note      String?    @db.VarChar(200)
-  createdAt DateTime   @default(now())
+  id          Int          @id @default(autoincrement())
+  name        String       @unique @db.VarChar(50)
+  type        DeviceType   @default(PC)
+  status      DeviceStatus @default(IN_USE)
+  mac         String?      @unique @db.VarChar(17) // "aa:bb:cc:dd:ee:ff", 모르면 null
+  owner       String?      @db.VarChar(50) // 사용자·담당자
+  vendor      String?      @db.VarChar(50) // 제조사
+  model       String?      @db.VarChar(50)
+  location    String?      @db.VarChar(50) // 설치 위치
+  assetTag    String?      @unique @db.VarChar(30) // 자산번호
+  purchasedAt DateTime?    @db.Date // 도입일
+  note        String?      @db.VarChar(200)
+  createdAt   DateTime     @default(now())
 
   department   Department?    @relation(fields: [departmentId], references: [id])
   departmentId Int?
@@ -139,10 +152,18 @@ enum IncidentStatus {
   RESOLVED
 }
 
+enum Severity {
+  LOW
+  MEDIUM
+  HIGH
+}
+
 // 장애 한 건
 model Incident {
   id          Int            @id @default(autoincrement())
   title       String         @db.VarChar(100)
+  severity    Severity       @default(MEDIUM)
+  category    String?        @db.VarChar(30) // 네트워크, 하드웨어, 소프트웨어 등
   description String?        @db.Text
   ip          String?        @db.VarChar(15)
   status      IncidentStatus @default(OPEN)
@@ -166,4 +187,20 @@ model IncidentAction {
 
   incident   Incident @relation(fields: [incidentId], references: [id], onDelete: Cascade)
   incidentId Int
+}
+
+// 변경 이력: 누가 언제 대장의 무엇을 바꿨는지 남긴다.
+// 엑셀 대장에서는 알 수 없던 "이 줄을 누가 왜 바꿨나"에 답하기 위한 표다.
+// 다른 표를 참조(FK)하지 않는다. 장비를 지워도 그 장비의 이력은 남아야 하기 때문이다.
+model AuditLog {
+  id        Int      @id @default(autoincrement())
+  createdAt DateTime @default(now())
+  actor     String?  @db.VarChar(50) // 작업자 이름(화면 왼쪽 아래에서 입력)
+  action    String   @db.VarChar(30) // "장비 등록", "IP 할당" 등
+  entity    String   @db.VarChar(20) // "device", "subnet", "incident"
+  entityId  Int?
+  summary   String   @db.VarChar(300)
+
+  @@index([entity, entityId])
+  @@index([createdAt])
 }

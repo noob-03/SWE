@@ -2,6 +2,7 @@ import cors from "cors";
 import express, { type ErrorRequestHandler } from "express";
 import { ZodError } from "zod";
 import { HttpError } from "./errors.js";
+import { router as auditLog } from "./routes/audit.js";
 import { router as dashboard } from "./routes/dashboard.js";
 import { router as devices } from "./routes/devices.js";
 import { router as incidents } from "./routes/incidents.js";
@@ -10,9 +11,9 @@ import { router as subnets } from "./routes/subnets.js";
 
 export const app = express();
 app.use(cors());
-app.use(express.json());
+app.use(express.json({ limit: "1mb" })); // CSV 가져오기를 위해 조금 넉넉하게
 
-app.use("/api", dashboard, subnets, devices, scans, incidents);
+app.use("/api", dashboard, subnets, devices, scans, incidents, auditLog);
 app.use("/api", (_req, res) => {
   res.status(404).json({ error: "없는 경로입니다" });
 });

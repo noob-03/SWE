@@ -43,9 +43,9 @@ describe("실습망 스캔과 대장 대조", () => {
     }
   });
 
-  it("대장의 주소 19개 중 MAC 불일치 1개와 응답 없음 1개를 뺀 17개는 모두 OK", () => {
-    expect(allocationsBefore).toBe(19);
-    expect(ipsWith("OK")).toHaveLength(17);
+  it("대장의 주소 20개 중 MAC 불일치 1개와 응답 없음 1개를 뺀 18개는 모두 OK", () => {
+    expect(allocationsBefore).toBe(20);
+    expect(ipsWith("OK")).toHaveLength(18);
   });
 
   it("'없음' 오표시 0건: 스캔 뒤에도 대장의 할당은 하나도 지워지지 않았다", async () => {

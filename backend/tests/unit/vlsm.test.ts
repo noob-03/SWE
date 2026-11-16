@@ -1,7 +1,7 @@
 // 서브넷 계산은 정답이 있는 문제라서, 손으로 푼 답을 그대로 테스트로 적었다.
 import { describe, expect, it } from "vitest";
 import { ipToInt, overlaps, parseCidr, isInside } from "../../src/lib/ip.js";
-import { planVlsm, prefixForHosts } from "../../src/lib/vlsm.js";
+import { explainCidr, planVlsm, prefixForHosts } from "../../src/lib/vlsm.js";
 
 describe("prefixForHosts", () => {
   it.each([
@@ -47,6 +47,10 @@ describe("planVlsm", () => {
     });
     expect(plan.usedAddresses).toBe(64 + 32 + 16);
     expect(plan.freeAddresses).toBe(256 - 112);
+    expect(plan.freeBlocks).toEqual(["10.10.10.112/28", "10.10.10.128/25"]);
+    expect(plan.subnets[0].spareHosts).toBe(12);
+    expect(plan.subnets[0].reason).toContain("52개 필요");
+    expect(plan.subnets[0].reason).toContain("/26");
   });
 
   it("교과서 예제: 192.168.1.0/24, 100·50·25·10 대와 라우터 연결(2대) 3개", () => {
@@ -124,4 +128,23 @@ describe("planVlsm", () => {
       });
     }
   });
+});
+
+describe("explainCidr (IP 계산기)", () => {
+  it("호스트 주소를 넣어도 그 주소가 속한 서브넷을 설명한다", () => {
+    expect(explainCidr("10.10.10.77/26")).toMatchObject({
+      cidr: "10.10.10.64/26",
+      mask: "255.255.255.192",
+      wildcard: "0.0.0.63",
+      firstHost: "10.10.10.65",
+      lastHost: "10.10.10.126",
+      broadcast: "10.10.10.127",
+      totalAddresses: 64,
+      usableHosts: 62,
+      hostBits: 6,
+      maskBinary: "11111111.11111111.11111111.11000000",
+      isPrivate: true,
+    });
+  });
+  it("공인 주소", () => expect(explainCidr("8.8.8.0/24").isPrivate).toBe(false));
 });
