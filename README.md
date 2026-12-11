@@ -93,7 +93,7 @@ docker compose up -d --build
 cd backend
 cp .env.example .env        # Windows: copy .env.example .env
 npm install
-npm run db:migrate          # 테이블 만들기
+npm run db:migrate          # 테이블 만들기 + DB 접근 코드(Prisma 클라이언트) 생성
 npm run db:seed             # 실습망 예시 대장 넣기 (기존 데이터는 지워진다)
 npm run dev                 # http://127.0.0.1:4000/api
 

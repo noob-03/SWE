@@ -9,8 +9,9 @@
     "typecheck": "tsc",
     "test:int": "vitest run --config vitest.integration.config.ts tests/integration",
     "test:lab": "vitest run --config vitest.integration.config.ts tests/lab",
-    "db:migrate": "prisma migrate deploy",
-    "db:seed": "tsx --env-file=.env prisma/seed.ts"
+    "db:migrate": "prisma migrate deploy && prisma generate",
+    "db:seed": "tsx --env-file=.env prisma/seed.ts",
+    "postinstall": "prisma generate"
   },
   "keywords": [],
   "author": "",
